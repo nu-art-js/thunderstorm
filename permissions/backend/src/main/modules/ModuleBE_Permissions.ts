@@ -502,20 +502,25 @@ class ModuleBE_Permissions_Class
 	 * registration stamping the new account's access ids into an enclosing SA context)
 	 * cannot 403 the write — including deferred TX preClose rematerialize.
 	 */
-	async recomputePermissionsForUsers(accountIds: UniqueId[]): Promise<void> {
+	async recomputePermissionsForUsers(accountIds: UniqueId[], allGroups?: readonly DB_AccessGroup[]): Promise<void> {
 		if (!accountIds.length)
 			return;
 
-		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.recomputePermissionsForUsersUnderBootstrap(accountIds));
+		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.recomputePermissionsForUsersUnderBootstrap(accountIds, allGroups));
 	}
 
-	private async recomputePermissionsForUsersUnderBootstrap(accountIds: UniqueId[]): Promise<void> {
-		const allGroups = await ModuleBE_AccessGroupDB.query.where({});
-		this.logDebug(`[FIRST_USER] recomputePermissionsForUsers: accountIds=${JSON.stringify(accountIds)}, allGroups=${allGroups.length}`);
+	/** Drop cached service-account access ids after an ensure patch that skipped the group hook. */
+	clearServiceAccountAccessCache(): void {
+		this.saAccessIdCache.clear();
+	}
+
+	private async recomputePermissionsForUsersUnderBootstrap(accountIds: UniqueId[], allGroups?: readonly DB_AccessGroup[]): Promise<void> {
+		const groups = allGroups ?? await ModuleBE_AccessGroupDB.query.where({});
+		this.logDebug(`[FIRST_USER] recomputePermissionsForUsers: accountIds=${JSON.stringify(accountIds)}, allGroups=${groups.length}`);
 
 		const entitiesToUpsert: DB_UserPermissions[] = await Promise.all(accountIds.map(async accountId => {
 			const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(accountId);
-			const {scopeEntries, accessIds} = await this.materializeFromGroups(personalGroupId, allGroups);
+			const {scopeEntries, accessIds} = await this.materializeFromGroups(personalGroupId, groups);
 			this.logDebug(`[FIRST_USER] materialized for ${accountId}: scopes=${scopeEntries.length}, accessIds=${JSON.stringify(accessIds)}`);
 			return {
 				_id: stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(accountId),
@@ -552,7 +557,7 @@ class ModuleBE_Permissions_Class
 		});
 	}
 
-	private async materializeFromGroups(personalGroupId: UniqueId, allGroups: DB_AccessGroup[]): Promise<{ scopeEntries: string[]; accessIds: ScopedAccessIds }> {
+	private async materializeFromGroups(personalGroupId: UniqueId, allGroups: readonly DB_AccessGroup[]): Promise<{ scopeEntries: string[]; accessIds: ScopedAccessIds }> {
 		const personalGroup = allGroups.find(g => g._id === personalGroupId);
 		const accessIds: ScopedAccessIds = {
 			[AccessScope_Self]: [personalGroupId],
@@ -602,20 +607,38 @@ class ModuleBE_Permissions_Class
 			await this.recomputePermissionsForUsers(affectedAccountIds);
 	}
 
+	/**
+	 * User accounts whose upward membership hits a changed group.
+	 * Uses the caller array. Does not read the collection.
+	 * Example: accountIdsForChangedGroups(['project/knowledge:writer'], groups) returns the user ids that can reach that group.
+	 */
+	accountIdsForChangedGroups(changedGroupIds: UniqueId[], allGroups: readonly DB_AccessGroup[]): UniqueId[] {
+		return this.affectedAccountIds(changedGroupIds, allGroups);
+	}
+
+	private affectedAccountIds(changedGroupIds: UniqueId[], allGroups: readonly DB_AccessGroup[]): UniqueId[] {
+		if (!changedGroupIds.length)
+			return [];
+
+		const changed = new Set(changedGroupIds);
+		const affectedAccountIds: UniqueId[] = [];
+		for (const personalGroup of allGroups) {
+			if (personalGroup.type !== 'user')
+				continue;
+
+			const reachable = this.walkGroupGraphUp(personalGroup._id, allGroups);
+			if (reachable.some(group => changed.has(group._id)))
+				affectedAccountIds.push(personalGroup._id);
+		}
+		return affectedAccountIds;
+	}
+
 	private async resolveAffectedAccountIds(changedGroupIds: UniqueId[]): Promise<UniqueId[]> {
 		if (!changedGroupIds.length)
 			return [];
 
 		const allGroups = await ModuleBE_AccessGroupDB.query.where({});
-		const userGroups = allGroups.filter(g => g.type === 'user');
-		const affectedAccountIds: UniqueId[] = [];
-		for (const personalGroup of userGroups) {
-			const reachable = this.walkGroupGraphUp(personalGroup._id, allGroups);
-			const isAffected = reachable.some(g => changedGroupIds.includes(g._id));
-			if (isAffected)
-				affectedAccountIds.push(personalGroup._id);
-		}
-		return affectedAccountIds;
+		return this.affectedAccountIds(changedGroupIds, allGroups);
 	}
 
 	private async scheduleGroupPermissionsRefresh(changedGroupIds: UniqueId[]): Promise<void> {
@@ -658,14 +681,18 @@ class ModuleBE_Permissions_Class
 			return;
 
 		const accountIds = new Set(dirty.accounts);
+		if (!dirty.groups.size && accountIds.size === 0)
+			return;
+
+		const allGroups = await ModuleBE_AccessGroupDB.query.where({});
 		if (dirty.groups.size)
-			(await this.resolveAffectedAccountIds([...dirty.groups])).forEach(id => accountIds.add(id));
+			this.affectedAccountIds([...dirty.groups], allGroups).forEach(id => accountIds.add(id));
 
 		if (accountIds.size)
-			await this.recomputePermissionsForUsers([...accountIds]);
+			await this.recomputePermissionsForUsers([...accountIds], allGroups);
 	}
 
-	private walkGroupGraphUp(startGroupId: UniqueId, allGroups: DB_AccessGroup[]): DB_AccessGroup[] {
+	private walkGroupGraphUp(startGroupId: UniqueId, allGroups: readonly DB_AccessGroup[]): DB_AccessGroup[] {
 		const visited = new Set<UniqueId>();
 		const queue: UniqueId[] = [startGroupId];
 		const result: DB_AccessGroup[] = [];
