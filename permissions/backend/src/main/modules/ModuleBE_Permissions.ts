@@ -509,11 +509,6 @@ class ModuleBE_Permissions_Class
 		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.recomputePermissionsForUsersUnderBootstrap(accountIds, allGroups));
 	}
 
-	/** Drop cached service-account access ids after an ensure patch that skipped the group hook. */
-	clearServiceAccountAccessCache(): void {
-		this.saAccessIdCache.clear();
-	}
-
 	private async recomputePermissionsForUsersUnderBootstrap(accountIds: UniqueId[], allGroups?: readonly DB_AccessGroup[]): Promise<void> {
 		const groups = allGroups ?? await ModuleBE_AccessGroupDB.query.where({});
 		this.logDebug(`[FIRST_USER] recomputePermissionsForUsers: accountIds=${JSON.stringify(accountIds)}, allGroups=${groups.length}`);
@@ -605,15 +600,6 @@ class ModuleBE_Permissions_Class
 		const affectedAccountIds = await this.resolveAffectedAccountIds(changedGroupIds);
 		if (affectedAccountIds.length > 0)
 			await this.recomputePermissionsForUsers(affectedAccountIds);
-	}
-
-	/**
-	 * User accounts whose upward membership hits a changed group.
-	 * Uses the caller array. Does not read the collection.
-	 * Example: accountIdsForChangedGroups(['project/knowledge:writer'], groups) returns the user ids that can reach that group.
-	 */
-	accountIdsForChangedGroups(changedGroupIds: UniqueId[], allGroups: readonly DB_AccessGroup[]): UniqueId[] {
-		return this.affectedAccountIds(changedGroupIds, allGroups);
 	}
 
 	private affectedAccountIds(changedGroupIds: UniqueId[], allGroups: readonly DB_AccessGroup[]): UniqueId[] {

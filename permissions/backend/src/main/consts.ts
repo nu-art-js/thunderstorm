@@ -10,5 +10,3 @@ export const MemKey_UserScopePermissions = new MemKey<string[]>('user-scope-perm
 export const MemKey_UserEntityContexts = new MemKey<DBPointer[]>('user-entity-contexts');
 export const MemKey_ServiceAccountId = new MemKey<string>('service-account-id');
 export const MemKey_UserAccessIds = new MemKey<ScopedAccessIds>('user-access-ids');
-/** Set around an ensure patch. The access-group hook must not rebuild permissions inside that transaction. */
-export const MemKey_SuppressAccessGroupRematerialize = new MemKey<boolean>('permissions--suppress-access-group-rematerialize');
