@@ -5,6 +5,7 @@
  */
 
 import {Dispatcher, UniqueId} from '@nu-art/ts-common';
+import {bsonBytes} from './mongo-command-size.js';
 import {DB_Prototype} from '@nu-art/db-api-shared';
 import {MemKey, MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
 import {DB_EntityDependencyV2, PotentialDependenciesToDelete} from '@nu-art/firebase-shared';
@@ -22,6 +23,8 @@ export type TransactionWrapper = {
 	transaction: ClientSession;
 	active: boolean;
 	writeCount?: number;
+	/** BSON bytes of the commands sent in this transaction. */
+	writeBytes?: number;
 	beginTransaction?: () => void;
 	/** Coalesced callbacks drained once before outer TX commit (same session). */
 	preClose?: Map<string, TransactionPreCloseCallback>;
@@ -37,7 +40,8 @@ export function getActiveTransaction(): ClientSession | undefined {
 	return wrapper.transaction;
 }
 
-export function markTransactionWrite(): void {
+/** Count one command. `command` is the document sent to Mongo, and its BSON size is added to the transaction. */
+export function markTransactionWrite(command?: unknown): void {
 	const wrapper = MemKey_FirestoreTransaction.peak();
 	if (!wrapper?.active)
 		return;
@@ -46,6 +50,8 @@ export function markTransactionWrite(): void {
 		wrapper.beginTransaction?.();
 
 	wrapper.writeCount = (wrapper.writeCount ?? 0) + 1;
+	if (command !== undefined)
+		wrapper.writeBytes = (wrapper.writeBytes ?? 0) + bsonBytes(command);
 }
 
 /**
