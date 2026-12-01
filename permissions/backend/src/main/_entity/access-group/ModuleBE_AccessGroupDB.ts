@@ -8,8 +8,26 @@ import {CollectionActionType} from '@nu-art/firebase-backend';
 import {applyCapabilityEnsure, capabilityEnsureIsDirty, type CapabilityEnsureDesired} from './capability-ensure.js';
 
 
+/**
+ * What changed in the group graph.
+ * `groupIds`: every account under these groups is recomputed. Example: a new group, a scope change, a delete.
+ * `memberIds`: only accounts under these members are recomputed. Example: adding `sa` to group X touches `sa`, not X's other members.
+ */
+export type AccessGroupChange = {
+	groupIds: UniqueId[];
+	memberIds: UniqueId[];
+};
+
 export interface OnAccessGroupChanged {
-	__onAccessGroupChanged(changedGroupIds: UniqueId[]): Promise<void>;
+	/** Without `change`, every changed group recomputes all accounts under it. */
+	__onAccessGroupChanged(changedGroupIds: UniqueId[], change?: AccessGroupChange): Promise<void>;
+}
+
+/** Example: members ['a', 'b'] then ['b', 'c'] gives ['a', 'c']. */
+export function memberDiff(before: readonly UniqueId[], after: readonly UniqueId[]): UniqueId[] {
+	const was = new Set(before);
+	const now = new Set(after);
+	return [...before.filter(id => !now.has(id)), ...after.filter(id => !was.has(id))];
 }
 
 const dispatcher_accessGroupChanged = new Dispatcher<OnAccessGroupChanged, '__onAccessGroupChanged'>('__onAccessGroupChanged');
@@ -120,28 +138,40 @@ export class ModuleBE_AccessGroupDB_Class
 		const deleted = Array.isArray(data.deleted) ? data.deleted : data.deleted ? [data.deleted] : [];
 
 		const changedGroupIds: UniqueId[] = [];
+		const change: AccessGroupChange = {groupIds: [], memberIds: []};
 
 		for (let i = 0; i < updated.length; i++) {
 			const prev = before[i];
 			if (!prev) {
 				changedGroupIds.push(updated[i]._id);
+				change.groupIds.push(updated[i]._id);
 				continue;
 			}
 
-			const membersChanged = JSON.stringify([...updated[i].members].sort()) !== JSON.stringify([...prev.members].sort());
+			const members = memberDiff(prev.members, updated[i].members);
 			const scopesChanged = JSON.stringify([...(updated[i].scopeEntries ?? [])].sort()) !== JSON.stringify([...(prev.scopeEntries ?? [])].sort());
+			if (!members.length && !scopesChanged)
+				continue;
 
-			if (membersChanged || scopesChanged)
-				changedGroupIds.push(updated[i]._id);
+			changedGroupIds.push(updated[i]._id);
+			if (scopesChanged)
+				change.groupIds.push(updated[i]._id);
+			else
+				change.memberIds.push(...members);
 		}
 
-		for (const del of deleted)
+		for (const del of deleted) {
 			changedGroupIds.push(del._id);
+			change.groupIds.push(del._id);
+		}
 
 		if (changedGroupIds.length === 0)
 			return;
 
-		await dispatcher_accessGroupChanged.dispatchModuleAsync(filterDuplicates(changedGroupIds));
+		await dispatcher_accessGroupChanged.dispatchModuleAsync(filterDuplicates(changedGroupIds), {
+			groupIds: filterDuplicates(change.groupIds),
+			memberIds: filterDuplicates(change.memberIds),
+		});
 	}
 }
 

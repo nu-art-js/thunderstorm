@@ -30,7 +30,7 @@ import {
 import {graph_ProjectSetup, projectSetupReaches} from '@nu-art/action-processor-backend';
 import {ModuleBE_PermissionScopeDB} from '../_entity/permission-scope/ModuleBE_PermissionScopeDB.js';
 import {ModuleBE_UserPermissionsDB} from '../_entity/user-permissions/ModuleBE_UserPermissionsDB.js';
-import type {OnAccessGroupChanged} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
+import type {AccessGroupChange, OnAccessGroupChanged} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
 import {ModuleBE_AccessGroupDB} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
 import {
 	MemKey_FirestoreTransaction,
@@ -120,6 +120,7 @@ const PreCloseKey_PermissionsRematerialize = 'permissions.rematerialize';
 
 type PermissionsTxDirty = {
 	groups: Set<UniqueId>;
+	members: Set<UniqueId>;
 	accounts: Set<UniqueId>;
 };
 
@@ -587,55 +588,79 @@ class ModuleBE_Permissions_Class
 
 	// --- Access group change handler ---
 
-	async __onAccessGroupChanged(changedGroupIds: UniqueId[]): Promise<void> {
+	async __onAccessGroupChanged(changedGroupIds: UniqueId[], change?: AccessGroupChange): Promise<void> {
 		// Single correctness mechanism for immutable SAs: clearing the cache here
 		// forces every SA (including immutable ones with no time expiry) to
 		// re-materialize its access-ids on the next resolve.
 		this.logDebug(`__onAccessGroupChanged: clearing SA access-id cache (${this.saAccessIdCache.size} entries) for ${changedGroupIds.length} changed groups`);
 		this.saAccessIdCache.clear();
-		await this.scheduleGroupPermissionsRefresh(changedGroupIds);
+		await this.scheduleGroupPermissionsRefresh(change ?? {groupIds: changedGroupIds, memberIds: []});
 	}
 
 	async rematerializeForGroups(changedGroupIds: UniqueId[]): Promise<void> {
-		const affectedAccountIds = await this.resolveAffectedAccountIds(changedGroupIds);
+		await this.rematerializeForChange({groupIds: changedGroupIds, memberIds: []});
+	}
+
+	private async rematerializeForChange(change: AccessGroupChange): Promise<void> {
+		const affectedAccountIds = await this.resolveAffectedAccountIds(change);
 		if (affectedAccountIds.length > 0)
 			await this.recomputePermissionsForUsers(affectedAccountIds);
 	}
 
-	private affectedAccountIds(changedGroupIds: UniqueId[], allGroups: readonly DB_AccessGroup[]): UniqueId[] {
-		if (!changedGroupIds.length)
+	/**
+	 * Accounts whose reachable groups change.
+	 * Under a changed group: every account that reaches it. Example: a scope added to X recomputes all of X's members.
+	 * Under a changed member: only accounts that are, or reach, that member. Example: `sa` joins X, so X's other members stay.
+	 */
+	private affectedAccountIds(change: AccessGroupChange, allGroups: readonly DB_AccessGroup[]): UniqueId[] {
+		if (!change.groupIds.length && !change.memberIds.length)
 			return [];
 
-		const changed = new Set(changedGroupIds);
+		const changed = new Set(change.groupIds);
+		const members = new Set(change.memberIds);
 		const affectedAccountIds: UniqueId[] = [];
 		for (const personalGroup of allGroups) {
 			if (personalGroup.type !== 'user')
 				continue;
 
+			if (members.has(personalGroup._id)) {
+				affectedAccountIds.push(personalGroup._id);
+				continue;
+			}
+
 			const reachable = this.walkGroupGraphUp(personalGroup._id, allGroups);
-			if (reachable.some(group => changed.has(group._id)))
+			if (reachable.some(group => changed.has(group._id) || members.has(group._id)))
 				affectedAccountIds.push(personalGroup._id);
 		}
 		return affectedAccountIds;
 	}
 
-	private async resolveAffectedAccountIds(changedGroupIds: UniqueId[]): Promise<UniqueId[]> {
-		if (!changedGroupIds.length)
+	private async resolveAffectedAccountIds(change: AccessGroupChange): Promise<UniqueId[]> {
+		if (!change.groupIds.length && !change.memberIds.length)
 			return [];
 
-		const allGroups = await ModuleBE_AccessGroupDB.query.where({});
-		return this.affectedAccountIds(changedGroupIds, allGroups);
+		const allGroups = await this.loadGroupGraph();
+		return this.affectedAccountIds(change, allGroups);
 	}
 
-	private async scheduleGroupPermissionsRefresh(changedGroupIds: UniqueId[]): Promise<void> {
+	/**
+	 * Every access group, read as bootstrap.
+	 * Who to recompute must not depend on the caller. Example: a human saving a job's access cannot read the job's personal group.
+	 */
+	private async loadGroupGraph(): Promise<DB_AccessGroup[]> {
+		return this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => ModuleBE_AccessGroupDB.query.where({}));
+	}
+
+	private async scheduleGroupPermissionsRefresh(change: AccessGroupChange): Promise<void> {
 		const wrapper = MemStorage.getStore() ? MemKey_FirestoreTransaction.peak() : undefined;
 		if (!wrapper?.active) {
-			await this.rematerializeForGroups(changedGroupIds);
+			await this.rematerializeForChange(change);
 			return;
 		}
 
 		const dirty = this.getOrCreateTxDirty(wrapper);
-		changedGroupIds.forEach(id => dirty.groups.add(id));
+		change.groupIds.forEach(id => dirty.groups.add(id));
+		change.memberIds.forEach(id => dirty.members.add(id));
 		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerialize(wrapper));
 	}
 
@@ -654,7 +679,7 @@ class ModuleBE_Permissions_Class
 	private getOrCreateTxDirty(wrapper: TransactionWrapper): PermissionsTxDirty {
 		let dirty = this.dirtyByTx.get(wrapper);
 		if (!dirty) {
-			dirty = {groups: new Set(), accounts: new Set()};
+			dirty = {groups: new Set(), members: new Set(), accounts: new Set()};
 			this.dirtyByTx.set(wrapper, dirty);
 		}
 		return dirty;
@@ -667,12 +692,11 @@ class ModuleBE_Permissions_Class
 			return;
 
 		const accountIds = new Set(dirty.accounts);
-		if (!dirty.groups.size && accountIds.size === 0)
+		if (!dirty.groups.size && !dirty.members.size && accountIds.size === 0)
 			return;
 
-		const allGroups = await ModuleBE_AccessGroupDB.query.where({});
-		if (dirty.groups.size)
-			this.affectedAccountIds([...dirty.groups], allGroups).forEach(id => accountIds.add(id));
+		const allGroups = await this.loadGroupGraph();
+		this.affectedAccountIds({groupIds: [...dirty.groups], memberIds: [...dirty.members]}, allGroups).forEach(id => accountIds.add(id));
 
 		if (accountIds.size)
 			await this.recomputePermissionsForUsers([...accountIds], allGroups);
