@@ -1,15 +1,15 @@
-FROM node:26
-WORKDIR /workspace/dist
+# syntax=docker/dockerfile:1.7
+FROM node:26-slim
+WORKDIR /app
 
-# Copy dist folder (which contains package.json and all compiled code)
-COPY dist/ ./
+# Every package.json, cut to name and dependencies. Internal packages link into .dependencies/.
+# Same dependencies give the same stubs, so this layer is reused until a dependency changes.
+COPY deps/ ./
+RUN npm install --omit=dev --no-audit --no-fund
 
-# Install production dependencies
-RUN npm install --production
-
-# Expose the port that Cloud Run will use
-EXPOSE 8080
+# Compiled code and the internal packages fill the links. --link does not need the layer above unpacked.
+COPY --link dist/ ./
 
 # Run the Node server directly — PORT is set by Cloud Run (default 8080)
+EXPOSE 8080
 CMD ["node", "index.js"]
-

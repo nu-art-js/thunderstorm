@@ -153,10 +153,11 @@ describeLiveDeploy('Firebase Build Push Image Phase', () => {
 			// Verify Dockerfile content
 			functionUnit.logDebug('=== Verifying Dockerfile content ===');
 			const dockerfileContent = readFileSync(dockerfilePath, 'utf-8');
-			expect(dockerfileContent).to.include('FROM node:26');
-			expect(dockerfileContent).to.include('WORKDIR /workspace');
-			expect(dockerfileContent).to.include('COPY dist/');
-			expect(dockerfileContent).to.include('COPY package.json');
+			expect(dockerfileContent).to.include('FROM node:26-slim');
+			// Not /workspace: Cloud Build mounts the build context there.
+			expect(dockerfileContent).to.include('WORKDIR /app');
+			expect(dockerfileContent).to.include('COPY deps/ ./');
+			expect(dockerfileContent).to.include('COPY --link dist/ ./');
 
 			// Verify output directory exists with compiled files
 			functionUnit.logDebug('=== Verifying compiled output files ===');

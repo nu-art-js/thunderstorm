@@ -1,17 +1,20 @@
+# BuildKit reuses layers from {{CACHE_REPO}} without downloading them, and pushes both tags itself.
+# Example: a code-only change builds and pushes only the `COPY --link dist/` layer.
+# The default machine starts in about a second. E2_HIGHCPU_8 waited 45–55 s for a worker, more than it saved.
 steps:
   - name: 'gcr.io/cloud-builders/docker'
+    entrypoint: 'bash'
     args:
-      - 'build'
-      - '--platform=linux/amd64'
-      - '-t'
-      - '{{IMAGE_REFERENCE}}'
-      - '-t'
-      - '{{IMAGE_REFERENCE_LATEST}}'
-      - '-f'
-      - '{{DOCKERFILE_PATH}}'
-{{LABELS}}
-      - '.'
-images:
-  - '{{IMAGE_REFERENCE}}'
-  - '{{IMAGE_REFERENCE_LATEST}}'
-
+      - '-c'
+      - >-
+        docker buildx create --use --driver docker-container --name bai >/dev/null &&
+        docker buildx build
+        --platform linux/amd64
+        -f {{DOCKERFILE_PATH}}
+        -t {{IMAGE_REFERENCE}}
+        -t {{IMAGE_REFERENCE_LATEST}}
+        --cache-from type=registry,ref={{CACHE_REPO}}
+        --cache-to type=registry,ref={{CACHE_REPO}},mode=max,image-manifest=true,oci-mediatypes=true
+        {{LABELS}}
+        --push
+        .
