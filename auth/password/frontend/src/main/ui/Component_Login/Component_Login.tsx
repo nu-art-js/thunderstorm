@@ -7,7 +7,7 @@ import {Label} from '@nu-art/thunder-widgets/v3';
 import {ModuleFE_PasswordAuth} from '../../ModuleFE_PasswordAuth.js';
 import {StorageKey_DeviceId} from '@nu-art/user-account-frontend';
 import {Component_LoginBlocked} from '../Component_LoginBlocked/Component_LoginBlocked.js';
-import {TS_Input} from '@nu-art/thunder-widgets/v3';
+import {credentialInputProps, TS_Input, type CredentialField} from '@nu-art/thunder-widgets/v3';
 import {AccountEmail} from '@nu-art/user-account-shared';
 
 type State<T> = {
@@ -96,8 +96,10 @@ export class Component_Login
 		return <LL_V_C className="ts-account__authenticate">
 			{_keys(form).map((key, i) => {
 					const field = form[key];
+					const credential: CredentialField = key === 'password' ? 'login-password' : 'login-username';
 					return <TS_PropRenderer.Vertical label={field.label} key={i}>
 						<TS_Input
+							{...credentialInputProps(credential)}
 							id={key}
 							value={data[key]}
 							type={field.type}

@@ -1,4 +1,4 @@
-import {Button, ComponentSync, LL_V_L, TS_Input, TS_PropRenderer} from '@nu-art/thunder-widgets';
+import {Button, ComponentSync, credentialInputProps, LL_V_L, TS_Input, TS_PropRenderer} from '@nu-art/thunder-widgets';
 import {ModuleFE_PasswordAuth} from '../../ModuleFE_PasswordAuth.js';
 import {SessionKeyFE_PasswordAuth} from '../../consts.js';
 
@@ -48,7 +48,7 @@ export class Component_ChangePassword
 			return '';
 
 		return <TS_PropRenderer.Vertical label={'Current Password'}>
-			<TS_Input type={'password'} value={this.state.currentPassword}
+			<TS_Input {...credentialInputProps('current-password')} type={'password'} value={this.state.currentPassword}
 								onChange={val => this.setState({currentPassword: val})}/>
 		</TS_PropRenderer.Vertical>;
 	};
@@ -57,11 +57,11 @@ export class Component_ChangePassword
 		return <LL_V_L className={'ts-account__change-password'}>
 			{this.renderCurrentPassword()}
 			<TS_PropRenderer.Vertical label={'New Password'}>
-				<TS_Input type={'password'} value={this.state.newPassword}
+				<TS_Input {...credentialInputProps('new-password')} type={'password'} value={this.state.newPassword}
 									onChange={val => this.setState({newPassword: val})}/>
 			</TS_PropRenderer.Vertical>
 			<TS_PropRenderer.Vertical label={'New Password Check'}>
-				<TS_Input type={'password'} value={this.state.newPasswordCheck}
+				<TS_Input {...credentialInputProps('new-password')} type={'password'} value={this.state.newPasswordCheck}
 									onChange={val => this.setState({newPasswordCheck: val})}/>
 			</TS_PropRenderer.Vertical>
 			<Button variant={'primary'} onClick={this.submitNewPassword}>Submit</Button>

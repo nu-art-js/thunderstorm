@@ -2,7 +2,7 @@ import * as React from 'react';
 import {useState} from 'react';
 import {StorageKey_DeviceId} from '@nu-art/user-account-frontend';
 import {MUSTNeverHappenException} from '@nu-art/ts-common';
-import {Button} from '@nu-art/thunder-widgets/v3';
+import {Button, credentialDomProps} from '@nu-art/thunder-widgets/v3';
 import {ModuleFE_SAML} from '../../ModuleFE_SAML.js';
 import './Component_SamlLogin.scss';
 
@@ -42,8 +42,10 @@ export const Component_SamlLogin = (props: Props) => {
 
 	return <div className={'ts-saml-login'}>
 		<input
+			{...credentialDomProps('login-username')}
 			className={'ts-saml-login__input'}
 			type={'email'}
+			name={'username'}
 			value={email}
 			onChange={e => setEmail(e.target.value)}
 			onKeyDown={onKeyDown}

@@ -28,6 +28,7 @@ import {
 	resolveCopyFriendlyDisabledAttrs
 } from '../copy-friendly-disabled.js';
 import {TS_InputField} from '../TS_InputField.js';
+import {passwordManagerDomProps} from '../password-manager.js';
 import type {NativeProps_TS_InputV2, Props_TS_InputV2, TemplatingProps_TS_InputV2} from '../v2/TS_InputV2.js';
 
 export type {
@@ -59,6 +60,8 @@ export function TS_InputV3(props: Props_TS_InputV2) {
 					leading,
 					trailing,
 					className,
+					passwordManager,
+					formType,
 					...rest
 				} = props;
 
@@ -146,7 +149,7 @@ export function TS_InputV3(props: Props_TS_InputV2) {
 			value={value}
 			onChange={changeValue}
 			onKeyDown={guardKeyDownWhenDisabled(disabled, onKeyDown)}
-			autoComplete={rest.autoComplete ? 'on' : 'off'}
+			{...passwordManagerDomProps(passwordManager, rest.autoComplete, formType)}
 		/>
 	</TS_InputField>;
 }

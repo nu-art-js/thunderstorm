@@ -18,7 +18,7 @@
 
 import {_keys} from '@nu-art/ts-common';
 import {Button, ComponentSync, LL_H_C, LL_V_C, TS_PropRenderer} from '@nu-art/thunder-widgets';
-import {Label, TS_Input} from '@nu-art/thunder-widgets/v3';
+import {credentialInputProps, Label, TS_Input} from '@nu-art/thunder-widgets/v3';
 import {ModuleFE_PasswordAuth} from '../../ModuleFE_PasswordAuth.js';
 import './Component_ResetPassword.scss';
 
@@ -118,6 +118,7 @@ export class Component_ResetPassword
 				const field = form[key];
 				return <TS_PropRenderer.Vertical label={field.label} key={i}>
 					<TS_Input
+						{...credentialInputProps('new-password')}
 						id={key}
 						value={data[key]}
 						type={field.type}
