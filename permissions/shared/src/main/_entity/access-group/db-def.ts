@@ -5,7 +5,7 @@ import {AccessGroup_DbKey} from './types.js';
 import {PermissionDBGroup} from '../../consts.js';
 import {PermissionScope_DbKey} from '../permission-scope/types.js';
 
-const accessGroupTypes: AccessGroupType[] = ['user', 'service-account', 'entity', 'custom'];
+const accessGroupTypes: AccessGroupType[] = ['user', 'service-account', 'entity', 'custom', 'circle'];
 
 const Validator_ModifiableProps: DatabaseDef_AccessGroup['modifiablePropsValidator'] = {
 	type: tsValidateValue(accessGroupTypes),
