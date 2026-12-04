@@ -7,18 +7,38 @@
 import {expect} from 'chai';
 import {MemStorage} from '@nu-art/ts-common/mem-storage';
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds} from '../main/consts.js';
-import {ModuleBE_Permissions, type ShareAccessContext} from '../main/modules/ModuleBE_Permissions.js';
+import {ModuleBE_Permissions, ServiceAccountId_Bootstrap, type ShareAccessContext} from '../main/modules/ModuleBE_Permissions.js';
 
 const mod = ModuleBE_Permissions as any;
 
 describe('share API', () => {
 	describe('assertShareAccess', () => {
-		it('passes when running as service account', async () => {
+		it('passes when running as the bootstrap account', async () => {
+			await new MemStorage().init(async () => {
+				MemKey_ServiceAccountId.set(ServiceAccountId_Bootstrap);
+				MemKey_UserAccessIds.set({_self: ['sa-group-id']});
+
+				expect(() => mod.assertShareAccess({__access: {readers: [], writers: [], deleters: [], owners: []}}))
+					.to.not.throw();
+			});
+		});
+
+		it('throws for another service account without write access', async () => {
 			await new MemStorage().init(async () => {
 				MemKey_ServiceAccountId.set('test-sa');
 				MemKey_UserAccessIds.set({_self: ['sa-group-id']});
 
 				expect(() => mod.assertShareAccess({__access: {readers: [], writers: [], deleters: [], owners: []}}))
+					.to.throw('Write access required');
+			});
+		});
+
+		it('passes for another service account in writers', async () => {
+			await new MemStorage().init(async () => {
+				MemKey_ServiceAccountId.set('test-sa');
+				MemKey_UserAccessIds.set({_self: ['sa-group-id']});
+
+				expect(() => mod.assertShareAccess({__access: {readers: [], writers: ['sa-group-id'], deleters: [], owners: []}}))
 					.to.not.throw();
 			});
 		});

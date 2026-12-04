@@ -1,0 +1,387 @@
+/*
+ * @nu-art/permissions-backend - Circles and reader shares
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
+ * Licensed under the Apache License, Version 2.0
+ */
+
+import {expect} from 'chai';
+import {generateHex, Module, type UniqueId} from '@nu-art/ts-common';
+import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
+import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
+import {stringToUniqueId} from '@nu-art/db-api-shared';
+import {stormTester, type StormTestInput} from '@nu-art/storm-testalot';
+import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
+import {ModuleBE_AccountDB} from '@nu-art/user-account-backend';
+import {
+	AccessScope_Self,
+	Circle_DbKey,
+	circleGroupId,
+	circleOwnerGroupId,
+	type DatabaseDef_Circle,
+	type DatabaseDef_UserPermissions,
+	personalGroupIdOf,
+} from '@nu-art/permissions-shared';
+import {DefaultStormTestConfig_Permissions} from './utils/helpers.js';
+import {MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../main/consts.js';
+import {ModuleBE_AccessGroupDB} from '../main/_entity/access-group/ModuleBE_AccessGroupDB.js';
+import {ModuleBE_UserPermissionsDB} from '../main/_entity/user-permissions/ModuleBE_UserPermissionsDB.js';
+import {ModuleBE_Permissions, ServiceAccountId_Bootstrap} from '../main/modules/ModuleBE_Permissions.js';
+import {ModuleBE_Circles} from '../main/_entity/circle/ModuleBE_Circles.js';
+import {ModuleBE_CircleDB} from '../main/_entity/circle/ModuleBE_CircleDB.js';
+import {ModuleBE_CircleMemberDB} from '../main/_entity/circle/ModuleBE_CircleMemberDB.js';
+import type {CircleMembershipEvent, OnCircleJoining, OnCircleLeaving} from '../main/_entity/circle/circle-events.js';
+import type {OnReaderRemoving, ReaderRemovingEvent} from '../main/document-share-events.js';
+
+const TEST_MONGO_DB = 'permissions-circles-test';
+const DEFAULT_MONGO_PORT = 27019;
+const TestServiceAccount = 'circles-test-sa';
+
+ModuleBE_BaseDB.setMongoDbName(TEST_MONGO_DB);
+
+function resolveMongoUrl(): string {
+	const host = process.env.MONGODB_EMULATOR_HOST ?? `localhost:${DEFAULT_MONGO_PORT}`;
+	process.env.MONGODB_EMULATOR_HOST ??= host;
+	return `mongodb://${host}`;
+}
+
+type LeavingRecord = CircleMembershipEvent & { rowExisted: boolean };
+type ReaderRecord = ReaderRemovingEvent & { stillReaders: boolean };
+
+/** Records every circle and share event, with what the stored row looked like at that moment. */
+class TestListener_Class
+	extends Module
+	implements OnCircleJoining, OnCircleLeaving, OnReaderRemoving {
+
+	joining: CircleMembershipEvent[] = [];
+	leaving: LeavingRecord[] = [];
+	readerRemoving: ReaderRecord[] = [];
+	failJoining = false;
+
+	async __onCircleJoining(event: CircleMembershipEvent) {
+		if (this.failJoining)
+			throw new Error('join refused by listener');
+
+		this.joining.push(event);
+	}
+
+	async __onCircleLeaving(event: CircleMembershipEvent) {
+		const rows = await ModuleBE_CircleMemberDB.query.unManipulatedQuery({where: {circleId: event.circleId, accountId: event.accountId}});
+		this.leaving.push({...event, rowExisted: rows.length > 0});
+	}
+
+	async __onReaderRemoving(event: ReaderRemovingEvent) {
+		const row = await ModuleBE_CircleDB.query.uniqueUnmanipulated(stringToUniqueId<DatabaseDef_Circle['dbKey']>(event.id)) as any;
+		const readers: string[] = row?.__access?.readers ?? [];
+		this.readerRemoving.push({...event, stillReaders: event.groupIds.every(id => readers.includes(id))});
+	}
+
+	reset() {
+		this.joining = [];
+		this.leaving = [];
+		this.readerRemoving = [];
+		this.failJoining = false;
+	}
+}
+
+const TestListener = new TestListener_Class();
+
+const StormTest_Circles: StormTestInput = {
+	modules: [
+		ModuleBE_Firebase,
+		...DefaultStormTestConfig_Permissions.modules,
+		TestListener,
+	],
+	config: {
+		...DefaultStormTestConfig_Permissions.config,
+		ModuleBE_Firebase: {
+			mongo: {
+				mongoUrl: resolveMongoUrl(),
+				params: {directConnection: 'true', replicaSet: 'rs0'},
+			},
+		},
+		ModuleBE_Permissions: {
+			serviceAccounts: {
+				[ServiceAccountId_Bootstrap]: {scopes: ['permissions-ui:view', 'access-group:create', 'service-account:run'], enabled: true, systemOnly: true},
+				[TestServiceAccount]: {scopes: [], enabled: true, systemOnly: false},
+			},
+		},
+		ModuleBE_Circles: {inviteSigner: {secretKey: 'circles-test-invite', projectId: 'circles-test'}},
+	},
+};
+
+// --- helpers ---
+
+const asBootstrap = <R>(action: () => Promise<R>) => ModuleBE_Permissions.runAsServiceAccount(ServiceAccountId_Bootstrap, action);
+
+/** A fresh request context for `accountId`, loaded the way the permissions middleware loads it. */
+const asUser = async <R>(accountId: UniqueId, action: () => Promise<R>): Promise<R> => {
+	const row = await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(accountId));
+	return new MemStorage().init(async () => {
+		MemKey_UserScopePermissions.set(row?.scopeEntries ?? []);
+		MemKey_UserAccessIds.set(row?.accessIds ?? {[AccessScope_Self]: [personalGroupIdOf(accountId)]});
+		return action();
+	}, null);
+};
+
+const newAccount = async (label: string, type: 'user' | 'service' = 'user'): Promise<UniqueId> => asBootstrap(async () => {
+	const account = await ModuleBE_AccountDB.impl.create({email: `circles-${label}-${generateHex(8)}@test.local`, type});
+	await ModuleBE_Permissions.ensureAccountPermissionIdentity(account);
+	await ModuleBE_Permissions.recomputePermissionsForUsers([account._id]);
+	return account._id;
+});
+
+const expectRejected = async (action: () => Promise<unknown>, message?: string) => {
+	let error: any;
+	try {
+		await action();
+	} catch (e: any) {
+		error = e;
+	}
+	expect(error, 'expected the call to fail').to.not.equal(undefined);
+	if (message)
+		expect(String(error?.message ?? error)).to.include(message);
+};
+
+const setup = async () => {
+	TestListener.reset();
+	(ModuleBE_Circles.getInviteJwtHandler() as any)['secret'].get = async () => ['circles-test-secret'];
+	await asBootstrap(() => ModuleBE_Permissions.ensureDefinedGroups());
+};
+
+const circleOf = (circleId: UniqueId) => stringToUniqueId<DatabaseDef_Circle['dbKey']>(circleId);
+const readCircle = (accountId: UniqueId, circleId: UniqueId) => asUser(accountId, () => ModuleBE_CircleDB.query.unique(circleOf(circleId)));
+const groupOf = (groupId: UniqueId) => asBootstrap(() => ModuleBE_AccessGroupDB.query.unique(groupId as any));
+
+const createCircle = (owner: UniqueId, label = 'circle', card?: Record<string, unknown>) => asUser(owner, () => ModuleBE_Circles.createCircle(owner, label, card));
+
+const invite = (owner: UniqueId, circleId: UniqueId, ttlMs = 60_000, maxUses = 1) => asUser(owner, () => ModuleBE_Circles.createInvite(circleId, ttlMs, maxUses));
+
+const join = async (owner: UniqueId, circleId: UniqueId, member: UniqueId, card?: Record<string, unknown>) => {
+	const {token} = await invite(owner, circleId);
+	return asUser(member, () => ModuleBE_Circles.acceptInvite(member, token, card));
+};
+
+const memberRow = (circleId: UniqueId, accountId: UniqueId) => asBootstrap(async () => (await ModuleBE_CircleMemberDB.query.where({circleId, accountId}))[0]);
+
+// --- tests ---
+
+describe('Circles', () => {
+	it('create circle: owner row, circle group and owner group exist; the owner reads the circle', async () => {
+		await stormTester(StormTest_Circles, async () => {
+			await setup();
+			const owner = await newAccount('owner');
+			const circleId = await createCircle(owner, 'Family', {name: 'Owner'});
+
+			const ownerRow = await memberRow(circleId, owner);
+			expect(ownerRow?.role).to.equal('owner');
+			expect(ownerRow?.card).to.deep.equal({name: 'Owner'});
+			expect((await groupOf(circleGroupId(circleId)))?.members).to.deep.equal([personalGroupIdOf(owner)]);
+			expect((await groupOf(circleOwnerGroupId(circleId)))?.members).to.deep.equal([personalGroupIdOf(owner)]);
+			expect((await readCircle(owner, circleId))?.label).to.equal('Family');
+		});
+	});
+
+	it('invite, preview, accept: membership and reads; single use; expired, revoked, service accounts and generic creates are refused', async () => {
+		await stormTester(StormTest_Circles, async () => {
+			await setup();
+			const owner = await newAccount('owner');
+			const member = await newAccount('member');
+			const late = await newAccount('late');
+			const circleId = await createCircle(owner, 'Friends', {name: 'Owner'});
+
+			const {token, inviteId} = await invite(owner, circleId);
+			const preview = await asUser(member, () => ModuleBE_Circles.invitePreview(token));
+			expect(preview).to.deep.equal({circleId, label: 'Friends', memberCount: 1, ownerCard: {name: 'Owner'}});
+			expect(await readCircle(member, circleId)).to.equal(undefined);
+
+			await asUser(member, () => ModuleBE_Circles.acceptInvite(member, token, {name: 'Member'}));
+			expect(TestListener.joining).to.deep.equal([{circleId, accountId: member}]);
+			const row = await memberRow(circleId, member);
+			expect(row?.role).to.equal('member');
+			expect(row?.inviteId).to.equal(inviteId);
+			expect((await groupOf(circleGroupId(circleId)))?.members).to.include(personalGroupIdOf(member));
+			expect((await readCircle(member, circleId))?.label).to.equal('Friends');
+			const visibleRows = await asUser(member, () => ModuleBE_CircleMemberDB.query.where({circleId}));
+			expect(visibleRows.map(visible => visible.accountId).sort()).to.deep.equal([owner, member].sort());
+
+			// maxUses = 1
+			await expectRejected(() => asUser(late, () => ModuleBE_Circles.acceptInvite(late, token)), 'no uses left');
+
+			// expired
+			const expired = await invite(owner, circleId, 1);
+			await new Promise(resolve => setTimeout(resolve, 20));
+			await expectRejected(() => asUser(late, () => ModuleBE_Circles.acceptInvite(late, expired.token)));
+
+			// revoked
+			const revoked = await invite(owner, circleId);
+			await asUser(owner, () => ModuleBE_Circles.revokeInvite(circleId, revoked.inviteId));
+			await expectRejected(() => asUser(late, () => ModuleBE_Circles.acceptInvite(late, revoked.token)), 'revoked');
+
+			// a failing joining listener aborts
+			const refused = await invite(owner, circleId);
+			TestListener.failJoining = true;
+			await expectRejected(() => asUser(late, () => ModuleBE_Circles.acceptInvite(late, refused.token)), 'join refused');
+			TestListener.failJoining = false;
+			expect(await memberRow(circleId, late)).to.equal(undefined);
+
+			// service accounts cannot accept
+			const forService = await invite(owner, circleId);
+			await expectRejected(() => ModuleBE_Permissions.runAsServiceAccount(TestServiceAccount, () => ModuleBE_Circles.acceptInvite(late, forService.token)), 'service account');
+			const serviceAccount = await newAccount('service', 'service');
+			await expectRejected(() => asUser(serviceAccount, () => ModuleBE_Circles.acceptInvite(serviceAccount, forService.token)), 'human');
+
+			// a tampered token fails
+			await expectRejected(() => asUser(late, () => ModuleBE_Circles.acceptInvite(late, `${forService.token}x`)), 'Invalid');
+
+			// the generic CRUD create path is refused for member rows and circles
+			await expectRejected(() => asUser(late, () => ModuleBE_CircleMemberDB.create.item({circleId, accountId: late, role: 'member', joinedAt: Date.now()})), 'accepting an invite');
+			await expectRejected(() => asUser(late, () => ModuleBE_CircleDB.create.item({label: 'x', ownerAccountId: late, invites: []})), 'create-circle');
+		});
+	});
+
+	it('card edits: own card ok; role or another member\'s card refused', async () => {
+		await stormTester(StormTest_Circles, async () => {
+			await setup();
+			const owner = await newAccount('owner');
+			const member = await newAccount('member');
+			const other = await newAccount('other');
+			const circleId = await createCircle(owner);
+			await join(owner, circleId, member, {name: 'M'});
+			await join(owner, circleId, other, {name: 'O'});
+
+			const own = (await memberRow(circleId, member))!;
+			await asUser(member, () => ModuleBE_CircleMemberDB.set.item({...own, card: {name: 'M2'}}));
+			expect((await memberRow(circleId, member))?.card).to.deep.equal({name: 'M2'});
+
+			const ownNow = (await memberRow(circleId, member))!;
+			await expectRejected(() => asUser(member, () => ModuleBE_CircleMemberDB.set.item({...ownNow, role: 'owner'})), 'transfer');
+			await expectRejected(() => asUser(member, () => ModuleBE_CircleMemberDB.set.item({...ownNow, joinedAt: 1})), 'cannot change');
+
+			const others = (await memberRow(circleId, other))!;
+			await expectRejected(() => asUser(member, () => ModuleBE_CircleMemberDB.set.item({...others, card: {name: 'hacked'}})));
+			expect((await memberRow(circleId, other))?.card).to.deep.equal({name: 'O'});
+		});
+	});
+
+	it('leave, removal, owner row protection and transfer', async () => {
+		await stormTester(StormTest_Circles, async () => {
+			await setup();
+			const owner = await newAccount('owner');
+			const leaver = await newAccount('leaver');
+			const removed = await newAccount('removed');
+			const heir = await newAccount('heir');
+			const circleId = await createCircle(owner);
+			await join(owner, circleId, leaver);
+			await join(owner, circleId, removed);
+			await join(owner, circleId, heir);
+
+			// leave: own row, event first
+			const leaverRow = (await memberRow(circleId, leaver))!;
+			await asUser(leaver, () => ModuleBE_CircleMemberDB.delete.unique(leaverRow._id));
+			expect(TestListener.leaving).to.deep.equal([{circleId, accountId: leaver, rowExisted: true}]);
+			expect(await memberRow(circleId, leaver)).to.equal(undefined);
+			expect((await groupOf(circleGroupId(circleId)))?.members).to.not.include(personalGroupIdOf(leaver));
+			expect(await readCircle(leaver, circleId)).to.equal(undefined);
+
+			// a member cannot remove another member
+			const removedRow = (await memberRow(circleId, removed))!;
+			await expectRejected(() => asUser(heir, () => ModuleBE_CircleMemberDB.delete.unique(removedRow._id)));
+
+			// removal by the owner
+			await asUser(owner, () => ModuleBE_CircleMemberDB.delete.unique(removedRow._id));
+			expect(TestListener.leaving[1]).to.deep.equal({circleId, accountId: removed, rowExisted: true});
+			expect(await readCircle(removed, circleId)).to.equal(undefined);
+
+			// the owner row stays while members remain
+			const ownerRow = (await memberRow(circleId, owner))!;
+			await expectRejected(() => asUser(owner, () => ModuleBE_CircleMemberDB.delete.unique(ownerRow._id)), 'other members remain');
+
+			// transfer
+			await expectRejected(() => asUser(heir, () => ModuleBE_Circles.transfer(circleId, heir)), 'owner');
+			await expectRejected(() => asUser(owner, () => ModuleBE_Circles.transfer(circleId, leaver)), 'must be a member');
+			await asUser(owner, () => ModuleBE_Circles.transfer(circleId, heir));
+			expect((await memberRow(circleId, heir))?.role).to.equal('owner');
+			expect((await memberRow(circleId, owner))?.role).to.equal('member');
+			expect((await readCircle(heir, circleId))?.ownerAccountId).to.equal(heir);
+			expect((await groupOf(circleOwnerGroupId(circleId)))?.members).to.deep.equal([personalGroupIdOf(heir)]);
+			await asUser(heir, () => ModuleBE_Circles.createInvite(circleId, 60_000));
+			await expectRejected(() => asUser(owner, () => ModuleBE_Circles.createInvite(circleId, 60_000)), 'owner');
+		});
+	});
+
+	it('delete circle: an event per member, rows and groups gone', async () => {
+		await stormTester(StormTest_Circles, async () => {
+			await setup();
+			const owner = await newAccount('owner');
+			const first = await newAccount('first');
+			const second = await newAccount('second');
+			const keepId = await createCircle(owner, 'keep');
+			const circleId = await createCircle(owner, 'doomed');
+			await join(owner, circleId, first);
+			await join(owner, circleId, second);
+
+			await expectRejected(() => asUser(first, () => ModuleBE_Circles.deleteCircle(circleId)), 'owner');
+			await expectRejected(() => asUser(owner, () => ModuleBE_CircleDB.delete.unique(circleOf(circleId))), 'delete-circle');
+
+			await asUser(owner, () => ModuleBE_Circles.deleteCircle(circleId));
+			expect(TestListener.leaving.map(event => event.accountId).sort()).to.deep.equal([owner, first, second].sort());
+			expect(TestListener.leaving.every(event => event.circleId === circleId && event.rowExisted)).to.equal(true);
+			expect(await ModuleBE_CircleMemberDB.query.unManipulatedQuery({where: {circleId}})).to.deep.equal([]);
+			expect(await ModuleBE_CircleDB.query.uniqueUnmanipulated(circleOf(circleId))).to.not.exist;
+			expect(await groupOf(circleGroupId(circleId))).to.not.exist;
+			expect(await groupOf(circleOwnerGroupId(circleId))).to.not.exist;
+			expect((await readCircle(owner, keepId))?.label).to.equal('keep');
+		});
+	});
+});
+
+describe('Reader shares', () => {
+	it('share with a circle, unshare, leave; non-writers, other service accounts and the system context are refused', async () => {
+		await stormTester(StormTest_Circles, async () => {
+			await setup();
+			const owner = await newAccount('owner');
+			const member = await newAccount('member');
+			const circleA = await createCircle(owner, 'A');
+			const rowId = await createCircle(owner, 'shared-row');
+			await join(owner, circleA, member);
+			expect(await readCircle(member, rowId)).to.equal(undefined);
+
+			// share with circle A: its member reads the row
+			await asUser(owner, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, circleGroupId(circleA)));
+			expect((await readCircle(member, rowId))?.label).to.equal('shared-row');
+
+			// unshare: event before the pull, then no read
+			await asUser(owner, () => ModuleBE_Permissions.unshareReader(Circle_DbKey, rowId, circleGroupId(circleA)));
+			expect(TestListener.readerRemoving).to.deep.equal([{dbKey: Circle_DbKey, id: rowId, groupIds: [circleGroupId(circleA)], stillReaders: true}]);
+			expect(await readCircle(member, rowId)).to.equal(undefined);
+
+			// leave: only the caller's own id is removed
+			await asUser(owner, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, personalGroupIdOf(member)));
+			await asUser(owner, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, circleGroupId(circleA)));
+			const readersBefore: string[] = ((await ModuleBE_CircleDB.query.uniqueUnmanipulated(circleOf(rowId))) as any).__access.readers;
+			await asUser(member, () => ModuleBE_Permissions.leave(Circle_DbKey, rowId));
+			expect(TestListener.readerRemoving[1]).to.deep.equal({dbKey: Circle_DbKey, id: rowId, groupIds: [personalGroupIdOf(member)], stillReaders: true});
+			const readersAfter: string[] = ((await ModuleBE_CircleDB.query.uniqueUnmanipulated(circleOf(rowId))) as any).__access.readers;
+			expect(readersAfter).to.deep.equal(readersBefore.filter(id => id !== personalGroupIdOf(member)));
+			await expectRejected(() => asUser(member, () => ModuleBE_Permissions.leave(Circle_DbKey, rowId)), 'not a reader');
+
+			// a reader that does not write the row cannot share it
+			await expectRejected(() => asUser(member, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, personalGroupIdOf(member))), 'Write access required');
+
+			// the app's approver can refuse a target
+			ModuleBE_Permissions.setShareTargetApprover(request => request.groupId !== personalGroupIdOf(member));
+			try {
+				await expectRejected(() => asUser(owner, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, personalGroupIdOf(member))), 'refused');
+			} finally {
+				ModuleBE_Permissions.setShareTargetApprover(() => true);
+			}
+
+			// another service account: no share through either API
+			await expectRejected(() => ModuleBE_Permissions.runAsServiceAccount(TestServiceAccount, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, personalGroupIdOf(member))));
+			await expectRejected(() => ModuleBE_Permissions.runAsServiceAccount(TestServiceAccount, () => ModuleBE_Permissions.share(Circle_DbKey, rowId, {readers: [personalGroupIdOf(member)]})));
+
+			// never in the system context
+			await expectRejected(() => asBootstrap(() => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, personalGroupIdOf(member))), 'system context');
+		});
+	});
+});

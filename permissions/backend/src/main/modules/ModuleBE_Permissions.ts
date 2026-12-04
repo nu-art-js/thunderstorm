@@ -43,6 +43,7 @@ import {type AccessContextResolver, wireDocumentAccess, withDocumentAccessBypass
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
 import {DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
 import {HttpCodes} from '@nu-art/api-types';
+import {dispatcher_readerRemoving, type ShareTargetApprover, type ShareTargetRequest} from '../document-share-events.js';
 import {developerAdminGroupIds, developerRunActionsScopeId, groupsMissingDeveloperRunActions, permissionsAdminScopeEntries, retainDeclaredGroupMembers, scopeEntriesForDefinedGroup, shouldStampDeveloperAdminGroups} from '../developer-admin-scope.js';
 
 export type ShareAccessContext = Partial<DocumentAccessInner>;
@@ -137,6 +138,7 @@ class ModuleBE_Permissions_Class
 	private readonly saAccessIdCache = new Map<UniqueId, SAAccessIdCacheEntry>();
 	/** Dirty rematerialize state scoped to an open TX wrapper — never module-global. */
 	private readonly dirtyByTx = new WeakMap<TransactionWrapper, PermissionsTxDirty>();
+	private shareTargetApprover: ShareTargetApprover = () => true;
 
 	constructor() {
 		super();
@@ -273,8 +275,88 @@ class ModuleBE_Permissions_Class
 		return dbModule.collection;
 	}
 
+	// --- Reader shares: one id in a row's __access.readers is the whole record ---
+
+	/** Default allows every target. The app replaces it to restrict who a row may be shared with. */
+	setShareTargetApprover(approver: ShareTargetApprover): void {
+		this.shareTargetApprover = approver;
+	}
+
+	/** Caller must write or own the row. Adds `groupId` to the row's readers. */
+	async shareReader(dbKey: string, id: UniqueId, groupId: UniqueId): Promise<void> {
+		const {mongoCol} = await this.loadRowForReaderChange(dbKey, id, groupId, 'share');
+		await this.updateReaders(mongoCol, dbKey, id, {$addToSet: {'__access.readers': groupId}});
+	}
+
+	/** Caller must write or own the row. `__onReaderRemoving` is awaited, then `groupId` leaves the row's readers. */
+	async unshareReader(dbKey: string, id: UniqueId, groupId: UniqueId): Promise<void> {
+		const {mongoCol} = await this.loadRowForReaderChange(dbKey, id, groupId, 'unshare');
+		await dispatcher_readerRemoving.dispatchModuleAsync({dbKey, id, groupIds: [groupId]});
+		await this.updateReaders(mongoCol, dbKey, id, {$pull: {'__access.readers': groupId}});
+	}
+
+	/**
+	 * A reader drops the row: only the caller's own id leaves readers.
+	 * Order: read through the caller's filter, then `__onReaderRemoving`, then the pull.
+	 */
+	async leave(dbKey: string, id: UniqueId): Promise<void> {
+		this.assertNotSystemShare();
+		const dbModule = this.resolveDbModule(dbKey);
+		const mongoCol = this.assertMongoCollection(dbModule);
+		const entity = await dbModule.query.unique(id);
+		if (!entity)
+			throw HttpCodes._4XX.NOT_FOUND(`Entity not found: ${dbKey}/${id}`);
+
+		const selfIds = MemKey_UserAccessIds.get({})[AccessScope_Self] ?? [];
+		const readers: UniqueId[] = (entity as { __access?: Partial<DocumentAccessInner> }).__access?.readers ?? [];
+		const ownId = selfIds.find(selfId => readers.includes(selfId));
+		if (!ownId)
+			throw HttpCodes._4XX.FORBIDDEN('The caller is not a reader of this document');
+
+		await dispatcher_readerRemoving.dispatchModuleAsync({dbKey, id, groupIds: [ownId]});
+		await this.updateReaders(mongoCol, dbKey, id, {$pull: {'__access.readers': ownId}});
+	}
+
+	private async loadRowForReaderChange(dbKey: string, id: UniqueId, groupId: UniqueId, action: ShareTargetRequest['action']) {
+		this.assertNotSystemShare();
+		const dbModule = this.resolveDbModule(dbKey);
+		const mongoCol = this.assertMongoCollection(dbModule);
+		const entity = await dbModule.query.unique(id);
+		if (!entity)
+			throw HttpCodes._4XX.NOT_FOUND(`Entity not found: ${dbKey}/${id}`);
+
+		this.assertCallerWritesRow(entity);
+		if (!await this.shareTargetApprover({action, dbKey, id, groupId}))
+			throw HttpCodes._4XX.FORBIDDEN(`Share target refused: ${groupId}`);
+
+		return {entity, mongoCol};
+	}
+
+	/** Share, unshare and leave act for a caller, never in the bootstrap system context. */
+	private assertNotSystemShare(): void {
+		if (MemKey_ServiceAccountId.get('') === ServiceAccountId_Bootstrap)
+			throw HttpCodes._4XX.FORBIDDEN('Reader shares never run in a system context');
+	}
+
+	private assertCallerWritesRow(entity: Record<string, any>): void {
+		const callerIds = filterDuplicates(Object.values(MemKey_UserAccessIds.get({})).flat());
+		const access: Partial<DocumentAccessInner> | undefined = entity.__access;
+		const canWrite = access?.writers?.some(id => callerIds.includes(id))
+			|| access?.owners?.some(id => callerIds.includes(id));
+
+		if (!canWrite)
+			throw HttpCodes._4XX.FORBIDDEN('Write access required to share a document');
+	}
+
+	private async updateReaders(mongoCol: MongoCollection<any>, dbKey: string, id: UniqueId, update: Record<string, any>): Promise<void> {
+		const result = await mongoCol.mongoCollection.updateOne({_id: id} as any, update);
+		if (result.matchedCount === 0)
+			throw HttpCodes._4XX.NOT_FOUND(`Entity disappeared during share: ${dbKey}/${id}`);
+	}
+
+	/** Only the bootstrap account skips the check. Every other service account needs write access like a user. */
 	private assertShareAccess(entity: Record<string, any>): void {
-		if (MemKey_ServiceAccountId.peak())
+		if (MemKey_ServiceAccountId.get('') === ServiceAccountId_Bootstrap)
 			return;
 
 		const scopedDict = MemKey_UserAccessIds.peak();
@@ -661,7 +743,16 @@ class ModuleBE_Permissions_Class
 		const dirty = this.getOrCreateTxDirty(wrapper);
 		change.groupIds.forEach(id => dirty.groups.add(id));
 		change.memberIds.forEach(id => dirty.members.add(id));
-		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerialize(wrapper));
+		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerializeAsSystem(wrapper));
+	}
+
+	/**
+	 * The pre-close drain runs in whatever context opened the TX.
+	 * Example: a member deletes their circle row; the circle group changes as bootstrap, but the TX belongs to the member,
+	 * whose scopes cannot elevate to bootstrap. The recompute is permissions' own bookkeeping, so it runs as the system.
+	 */
+	private flushDirtyRematerializeAsSystem(wrapper: TransactionWrapper): Promise<void> {
+		return this.runAsSystemContext([], () => this.flushDirtyRematerialize(wrapper));
 	}
 
 	private async scheduleAccountPermissionsRefresh(accountId: UniqueId): Promise<void> {
@@ -673,7 +764,7 @@ class ModuleBE_Permissions_Class
 
 		const dirty = this.getOrCreateTxDirty(wrapper);
 		dirty.accounts.add(accountId);
-		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerialize(wrapper));
+		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerializeAsSystem(wrapper));
 	}
 
 	private getOrCreateTxDirty(wrapper: TransactionWrapper): PermissionsTxDirty {
