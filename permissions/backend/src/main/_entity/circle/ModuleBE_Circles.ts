@@ -296,7 +296,8 @@ export class ModuleBE_Circles_Class
 
 	/**
 	 * Owner only. Each member row is deleted through the normal delete (so `__onCircleLeaving` fires),
-	 * the owner's last; then the circles row; then both groups. No other row changes.
+	 * the owner's last; then the circles row; then both groups leave every group they are a member of; then both groups.
+	 * Example: Family was shared into a scope's reader group. The delete takes Family out of that group first.
 	 */
 	async deleteCircle(circleId: UniqueId): Promise<void> {
 		this.assertCircleOwner(circleId);
@@ -311,6 +312,12 @@ export class ModuleBE_Circles_Class
 		await this.runAsBookkeeping(async () => {
 			const groupIds = [circleGroupId(circleId), circleOwnerGroupId(circleId)];
 			const groups = (await ModuleBE_AccessGroupDB.query.all(groupIds)).filter((group): group is DB_AccessGroup => !!group);
+			// Leave every parent first, so no group keeps a member id that no longer exists.
+			const leaving = new Set<string>(groupIds);
+			const parents = await ModuleBE_AccessGroupDB.query.where({members: {$in: groupIds}} as never);
+			if (parents.length)
+				await ModuleBE_AccessGroupDB.set.all(parents.map(parent => ({...parent, members: parent.members.filter(id => !leaving.has(id))})));
+
 			// Empty first: a member removal recomputes the accounts that held the group; a group delete cannot find them.
 			const withMembers = groups.filter(group => group.members.length > 0);
 			if (withMembers.length)
