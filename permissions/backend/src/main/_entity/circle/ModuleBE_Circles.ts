@@ -1,4 +1,4 @@
-import {currentTimeMillis, filterDuplicates, generateHex, Module, UniqueId} from '@nu-art/ts-common';
+import {currentTimeMillis, Day, filterDuplicates, generateHex, Module, UniqueId} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
 import {ApiHandler} from '@nu-art/http-server';
@@ -40,6 +40,11 @@ type Config = {
 };
 
 export const Const_Default_CircleInvite_SecretKey = 'jwt-signer--circle-invite';
+
+/** The longest invite. The signer keeps each secret for (CircleInvite_SignerMaxSecrets - 1) rotations, which must exceed it. */
+export const CircleInvite_MaxTtlMs = 30 * Day;
+const CircleInvite_SignerRotationMs = 7 * Day;
+const CircleInvite_SignerMaxSecrets = 6;
 
 type ResolvedInvite = {
 	circle: DB_Circle;
@@ -96,9 +101,19 @@ export class ModuleBE_Circles_Class
 		};
 	};
 
-	/** The invite signer, created on first use so the Secret Manager key is resolved lazily. */
+	/**
+	 * The invite signer, created on first use so the Secret Manager key is resolved lazily.
+	 * A secret leaves the list after `maxSecrets` rotations. The JWT default (daily, keep 2) would
+	 * break a week-long invite on day two, so this signer rotates weekly and keeps 6: a secret
+	 * verifies for at least 35 days, longer than the longest invite.
+	 */
 	getInviteJwtHandler(): InviteJwtHandler {
-		return this.inviteJwt ??= ModuleBE_JWT.jwtHandler<CircleInviteClaims>({label: 'Circle-Invite-JWT', ...this.config.inviteSigner});
+		return this.inviteJwt ??= ModuleBE_JWT.jwtHandler<CircleInviteClaims>({
+			label: 'Circle-Invite-JWT',
+			rotationIntervalInMs: CircleInvite_SignerRotationMs,
+			maxSecrets: CircleInvite_SignerMaxSecrets,
+			...this.config.inviteSigner,
+		});
 	}
 
 	// --- HTTP ---
@@ -188,8 +203,8 @@ export class ModuleBE_Circles_Class
 	/** Owner only. Stores the invite on the circles row and returns a signed token `{circleId, inviteId, exp}`. */
 	async createInvite(circleId: UniqueId, ttlMs: number, maxUses = 1): Promise<API_Circles['createInvite']['Response']> {
 		this.assertCircleOwner(circleId);
-		if (!(ttlMs > 0))
-			throw HttpCodes._4XX.BAD_REQUEST('ttlMs must be positive');
+		if (!(ttlMs > 0) || ttlMs > CircleInvite_MaxTtlMs)
+			throw HttpCodes._4XX.BAD_REQUEST(`ttlMs must be positive and at most ${CircleInvite_MaxTtlMs / Day} days`);
 
 		if (!Number.isInteger(maxUses) || maxUses < 1)
 			throw HttpCodes._4XX.BAD_REQUEST('maxUses must be a positive integer');
