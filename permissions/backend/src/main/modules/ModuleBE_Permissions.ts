@@ -40,6 +40,7 @@ import {
 } from '@nu-art/firebase-backend';
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
 import {type AccessContextResolver, wireDocumentAccess, withDocumentAccessBypass} from '../document-access-enforcement.js';
+import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
 import {DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
 import {HttpCodes} from '@nu-art/api-types';
@@ -145,7 +146,7 @@ class ModuleBE_Permissions_Class
 		this.setDefaultConfig({
 			serviceAccounts: {
 				[ServiceAccountId_Bootstrap]: {
-					scopes: ['permissions-ui:view', 'access-group:create', 'service-account:run'],
+					scopes: ['permissions-ui:view', 'access-group:create', 'access-group:assign-scope', 'service-account:run'],
 					enabled: true,
 					systemOnly: true,
 				}
@@ -187,6 +188,17 @@ class ModuleBE_Permissions_Class
 		};
 	};
 
+	/**
+	 * A person who creates an access group reads, writes, deletes and owns it with permissions-admin.
+	 * A system create keeps the permissions-admin stamp. The caller is read at create time.
+	 */
+	private readonly accessGroupAccessResolver = (item: DatabaseDef_AccessGroup['uiType']): DocumentAccessFields => {
+		if (item._id === GroupId_ReadBucket || item._id === GroupId_BootstrapServiceAccount)
+			return this.permissionsAccessResolver(item);
+
+		return {__access: accessGroupCreateAccess(item._id!, creatorPersonalGroupId())};
+	};
+
 	/** Self-own + bootstrap SA — stamped at account create under auth SA context. */
 	private readonly accountAccessResolver = (item: DatabaseDef_Account['uiType']): DocumentAccessFields => {
 		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(item._id!);
@@ -217,7 +229,7 @@ class ModuleBE_Permissions_Class
 
 	protected init() {
 		super.init();
-		this.setAccessContextResolver(ModuleBE_AccessGroupDB, this.permissionsAccessResolver);
+		this.setAccessContextResolver(ModuleBE_AccessGroupDB, this.accessGroupAccessResolver);
 		this.setAccessContextResolver(ModuleBE_PermissionScopeDB, this.permissionsAccessResolver);
 		this.setAccessContextResolver(ModuleBE_UserPermissionsDB, this.permissionsAccessResolver);
 		this.setAccessContextResolver(ModuleBE_AccountDB, this.accountAccessResolver);
@@ -1049,6 +1061,7 @@ class ModuleBE_Permissions_Class
 		return [
 			'permissions-ui:view',
 			'access-group:create',
+			'access-group:assign-scope',
 			`${PermissionScope_ServiceAccount.key}:run`,
 		];
 	}

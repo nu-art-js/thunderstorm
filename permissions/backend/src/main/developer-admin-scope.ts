@@ -18,6 +18,7 @@ export function permissionsAdminScopeEntries() {
 	return [
 		permissionScopeId('permissions-ui', 'view'),
 		permissionScopeId('access-group', 'create'),
+		permissionScopeId('access-group', 'assign-scope'),
 		permissionScopeId(PermissionScope_ServiceAccount.key, 'run'),
 		developerRunActionsScopeId(),
 	];

@@ -56,6 +56,7 @@ describe('developer admin scope', () => {
 		expect(entries).to.not.include(permissionScopeId(PermissionScope_Developer.key, 'view'));
 		expect(entries).to.include(permissionScopeId('permissions-ui', 'view'));
 		expect(entries).to.include(permissionScopeId('access-group', 'create'));
+		expect(entries).to.include(permissionScopeId('access-group', 'assign-scope'));
 		expect(entries).to.include(permissionScopeId('service-account', 'run'));
 	});
 
