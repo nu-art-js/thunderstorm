@@ -11,7 +11,8 @@ import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
 import {stormTester, type StormTestInput} from '@nu-art/storm-testalot';
 import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
-import {ModuleBE_AccountDB} from '@nu-art/user-account-backend';
+import {MemKey_AccountId, ModuleBE_AccountDB} from '@nu-art/user-account-backend';
+import type {DatabaseDef_Account} from '@nu-art/user-account-shared';
 import {
 	AccessScope_Self,
 	Circle_DbKey,
@@ -113,10 +114,11 @@ const StormTest_Circles: StormTestInput = {
 
 const asBootstrap = <R>(action: () => Promise<R>) => ModuleBE_Permissions.runAsServiceAccount(ServiceAccountId_Bootstrap, action);
 
-/** A fresh request context for `accountId`, loaded the way the permissions middleware loads it. */
+/** A fresh request context for `accountId`, loaded the way the account and permissions middlewares load it. */
 const asUser = async <R>(accountId: UniqueId, action: () => Promise<R>): Promise<R> => {
 	const row = await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(accountId));
 	return new MemStorage().init(async () => {
+		MemKey_AccountId.set(stringToUniqueId<DatabaseDef_Account['dbKey']>(accountId));
 		MemKey_UserScopePermissions.set(row?.scopeEntries ?? []);
 		MemKey_UserAccessIds.set(row?.accessIds ?? {[AccessScope_Self]: [personalGroupIdOf(accountId)]});
 		return action();

@@ -3,7 +3,7 @@ import {HttpCodes} from '@nu-art/api-types';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
 import {ApiHandler} from '@nu-art/http-server';
 import {AccountType_User, type DatabaseDef_Account} from '@nu-art/user-account-shared';
-import {ModuleBE_AccountDB, ModuleBE_JWT, SessionKey_Account_BE} from '@nu-art/user-account-backend';
+import {MemKey_AccountId, ModuleBE_AccountDB, ModuleBE_JWT, SessionKey_Account_BE} from '@nu-art/user-account-backend';
 import {
 	AccessScope_Self,
 	API_Circles,
@@ -202,7 +202,7 @@ export class ModuleBE_Circles_Class
 
 	/** Owner only. Stores the invite on the circles row and returns a signed token `{circleId, inviteId, exp}`. */
 	async createInvite(circleId: UniqueId, ttlMs: number, maxUses = 1): Promise<API_Circles['createInvite']['Response']> {
-		this.assertCircleOwner(circleId);
+		await this.assertCircleOwner(circleId);
 		if (!(ttlMs > 0) || ttlMs > CircleInvite_MaxTtlMs)
 			throw HttpCodes._4XX.BAD_REQUEST(`ttlMs must be positive and at most ${CircleInvite_MaxTtlMs / Day} days`);
 
@@ -220,7 +220,7 @@ export class ModuleBE_Circles_Class
 
 	/** Owner only. */
 	async revokeInvite(circleId: UniqueId, inviteId: UniqueId): Promise<void> {
-		this.assertCircleOwner(circleId);
+		await this.assertCircleOwner(circleId);
 		const circle = await this.loadCircle(circleId);
 		if (!circle.invites.some(invite => invite.id === inviteId))
 			throw HttpCodes._4XX.NOT_FOUND(`Invite not found: ${inviteId}`);
@@ -268,7 +268,7 @@ export class ModuleBE_Circles_Class
 
 	/** Owner only. The target must be a member. Swaps the roles, the circle's owner and the owner group's member. */
 	async transfer(circleId: UniqueId, accountId: UniqueId): Promise<void> {
-		this.assertCircleOwner(circleId);
+		await this.assertCircleOwner(circleId);
 		const circle = await this.loadCircle(circleId);
 		const members = await ModuleBE_CircleMemberDB.query.where({circleId});
 		const currentOwner = members.find(member => member.role === 'owner');
@@ -300,7 +300,7 @@ export class ModuleBE_Circles_Class
 	 * Example: Family was shared into a scope's reader group. The delete takes Family out of that group first.
 	 */
 	async deleteCircle(circleId: UniqueId): Promise<void> {
-		this.assertCircleOwner(circleId);
+		await this.assertCircleOwner(circleId);
 		const circle = await this.loadCircle(circleId);
 		const members = await ModuleBE_CircleMemberDB.query.where({circleId});
 		const ordered = [...members.filter(member => member.role !== 'owner'), ...members.filter(member => member.role === 'owner')];
@@ -393,9 +393,15 @@ export class ModuleBE_Circles_Class
 		return filterDuplicates(Object.values(MemKey_UserAccessIds.get({})).flat());
 	}
 
-	private assertCircleOwner(circleId: UniqueId): void {
+	/**
+	 * The caller holds the owner group and is a signed-in human. A service account never manages a circle, even one holding the owner group.
+	 * Example: an MCP connection's account calling createInvite is refused before any invite is stored.
+	 */
+	private async assertCircleOwner(circleId: UniqueId): Promise<void> {
 		if (!this.callerAccessIds().includes(circleOwnerGroupId(circleId)))
 			throw HttpCodes._4XX.FORBIDDEN('Only the circle owner can do this');
+
+		await this.assertHumanCaller(MemKey_AccountId.get());
 	}
 
 	/** A signed-in human: not running as any service account, the context is this account's, and the account is a user. */

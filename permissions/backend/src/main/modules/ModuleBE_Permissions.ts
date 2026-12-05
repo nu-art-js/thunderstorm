@@ -846,6 +846,81 @@ class ModuleBE_Permissions_Class
 		];
 	}
 
+	// --- Bounding a caller by another account ---
+
+	/**
+	 * Limit this request to what another account may also reach.
+	 * Access ids: keep those the bounding account holds, plus the caller's own personal ids and the `exemptGroupIds` the caller holds. Nothing is added.
+	 * Scopes: cap each at the bounding account's value. Drop a scope it lacks. Keep scopes the exempt groups grant.
+	 * Example: a job holds knowledge readers [A, B] and the person signed in holds A only, so the request runs with [A].
+	 * Example: the job holds `tasks:write`, the person `tasks:read`, so the request has `tasks:read`.
+	 */
+	async boundCallerAccessBy(boundingAccountId: UniqueId, exemptGroupIds: UniqueId[] = []): Promise<void> {
+		const boundingId = stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(boundingAccountId);
+		// Consented unmanipulated read: the bounding row belongs to another account, so the caller's filter cannot see it.
+		const bounding = await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(boundingId);
+		const current = MemKey_UserAccessIds.get({});
+		const exempt = new Set<string>([...(current[AccessScope_Self] ?? []), ...exemptGroupIds]);
+		const allowed = new Set<string>(Object.values(bounding?.accessIds ?? {}).flat());
+
+		const accessIds: ScopedAccessIds = {};
+		for (const key of _keys(current)) {
+			const kept = (current[key] ?? []).filter(id => exempt.has(id) || allowed.has(id));
+			if (kept.length)
+				accessIds[key] = kept;
+		}
+		MemKey_UserAccessIds.set(accessIds);
+
+		// Only an exempt group the caller holds grants its scopes. Example: a job without Record usage gains nothing from usage-create.
+		const held = new Set<string>(Object.values(current).flat());
+		const exemptScopes = await this.scopeEntriesOfGroups(exemptGroupIds.filter(id => held.has(id)));
+		const capped = this.capScopeEntries(MemKey_UserScopePermissions.get([]), bounding?.scopeEntries ?? []);
+		MemKey_UserScopePermissions.set(filterDuplicates([...capped, ...exemptScopes]));
+	}
+
+	/** Scope entries the given groups carry directly, as `key:value` strings. */
+	private async scopeEntriesOfGroups(groupIds: UniqueId[]): Promise<string[]> {
+		if (!groupIds.length)
+			return [];
+
+		const typedIds = groupIds.map(id => stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(id));
+		// Consented unmanipulated read: the exempt groups are the caller's own, read by id only to learn their scopes.
+		const groups = filterInstances(await Promise.all(typedIds.map(id => ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(id))));
+		const scopeIds = filterDuplicates(groups.flatMap(group => group.scopeEntries ?? []));
+		return scopeIds.length ? this.resolveScopeIdsToStrings(scopeIds) : [];
+	}
+
+	/**
+	 * Each entry at most the bound's value for that scope key.
+	 * Example: entries `['tasks:write']`, bound `['tasks:read']` gives `['tasks:read']`. Bound `[]` gives `[]`.
+	 * An unregistered scope (no value order) is kept only when the bound has the same entry.
+	 */
+	private capScopeEntries(entries: string[], bound: string[]): string[] {
+		const boundSet = new Set(bound);
+		const result: string[] = [];
+		for (const entry of entries) {
+			const split = entry.lastIndexOf(':');
+			const key = entry.substring(0, split);
+			const value = entry.substring(split + 1);
+			const values = getPermissionScopeValues(key);
+			if (!values) {
+				if (boundSet.has(entry))
+					result.push(entry);
+				continue;
+			}
+
+			const boundIdx = Math.max(-1, ...bound
+				.filter(boundEntry => boundEntry.startsWith(key + ':'))
+				.map(boundEntry => values.indexOf(boundEntry.substring(key.length + 1))));
+			const valueIdx = values.indexOf(value);
+			if (boundIdx === -1 || valueIdx === -1)
+				continue;
+
+			result.push(`${key}:${values[Math.min(valueIdx, boundIdx)]}`);
+		}
+		return filterDuplicates(result);
+	}
+
 	// --- Service account elevation ---
 
 	async runAsSystemContext<R>(extraSelfAccessIds: UniqueId[], action: () => Promise<R>): Promise<R> {
