@@ -105,7 +105,14 @@ export class ModuleBE_AccessGroupDB_Class
 					type: {$ifNull: ['$type', 'custom']},
 					key: {$ifNull: ['$key', group.key]},
 					label: {$ifNull: ['$label', group.label]},
-					scopeEntries: {$ifNull: ['$scopeEntries', []]},
+					// Union, never replace, then drop the excluded entries. Example: ['x', 'old'] plus required ['c'], excluding ['old'], becomes ['x', 'c'].
+					scopeEntries: {
+						$filter: {
+							input: {$setUnion: [{$ifNull: ['$scopeEntries', []]}, [...(group.scopeEntries ?? [])]]},
+							as: 'entry',
+							cond: {$not: [{$in: ['$$entry', [...(group.excludeScopeEntries ?? [])]]}]},
+						},
+					},
 					__created: {$ifNull: ['$__created', now]},
 					__updated: now,
 					_v: version,

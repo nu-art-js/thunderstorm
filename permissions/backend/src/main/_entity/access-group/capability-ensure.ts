@@ -10,6 +10,10 @@ export type CapabilityEnsureDesired = {
 	label: string;
 	members: readonly string[];
 	excludeMembers?: readonly string[];
+	/** Scope entries the group must list. Existing entries stay. Example: a tags writer group lists hash(`{scopeId}/tags:creators`). */
+	scopeEntries?: readonly string[];
+	/** Scope entries the group must not list. Other entries stay. Example: a tags writer group drops the old shared hash(`{scopeId}:creators`). */
+	excludeScopeEntries?: readonly string[];
 };
 
 type EnsureGroup = {
@@ -22,18 +26,28 @@ type EnsureGroup = {
 };
 
 /**
- * A group is written when it is missing, a required member is absent, or an excluded member is still present.
+ * A group is written when it is missing, a required member is absent, an excluded member is still present,
+ * a required scope entry is absent, or an excluded scope entry is still present.
  * Example: capabilityEnsureIsDirty(undefined, {members: ['sa']}) is true.
+ * Example: capabilityEnsureIsDirty({members: [], scopeEntries: []}, {members: [], scopeEntries: ['c']}) is true.
+ * Example: capabilityEnsureIsDirty({members: [], scopeEntries: ['old']}, {members: [], excludeScopeEntries: ['old']}) is true.
  */
 export function capabilityEnsureIsDirty(
-	existing: {members?: readonly string[]} | undefined,
-	desired: Pick<CapabilityEnsureDesired, 'members' | 'excludeMembers'>,
+	existing: {members?: readonly string[]; scopeEntries?: readonly string[]} | undefined,
+	desired: Pick<CapabilityEnsureDesired, 'members' | 'excludeMembers' | 'scopeEntries' | 'excludeScopeEntries'>,
 ): boolean {
 	if (!existing)
 		return true;
 
 	const members = new Set(existing.members ?? []);
 	if (desired.members.some(member => !members.has(member)))
+		return true;
+
+	const scopeEntries = new Set(existing.scopeEntries ?? []);
+	if ((desired.scopeEntries ?? []).some(entry => !scopeEntries.has(entry)))
+		return true;
+
+	if ((desired.excludeScopeEntries ?? []).some(entry => scopeEntries.has(entry)))
 		return true;
 
 	return (desired.excludeMembers ?? []).some(member => members.has(member));
@@ -57,8 +71,14 @@ export function applyCapabilityEnsure<Group extends EnsureGroup>(
 		for (const member of desired.excludeMembers ?? [])
 			members.delete(member);
 
+		const scopeEntries = new Set(existing?.scopeEntries ?? []);
+		for (const entry of desired.scopeEntries ?? [])
+			scopeEntries.add(entry);
+		for (const entry of desired.excludeScopeEntries ?? [])
+			scopeEntries.delete(entry);
+
 		if (existing) {
-			byId.set(desired._id, {...existing, members: [...members]});
+			byId.set(desired._id, {...existing, members: [...members], scopeEntries: [...scopeEntries]});
 			continue;
 		}
 
@@ -68,7 +88,7 @@ export function applyCapabilityEnsure<Group extends EnsureGroup>(
 			key: desired.key,
 			label: desired.label,
 			members: [...members],
-			scopeEntries: [],
+			scopeEntries: [...scopeEntries],
 		} as unknown as Group);
 	}
 	return [...byId.values()];

@@ -1,7 +1,7 @@
 import {HttpCodes} from '@nu-art/api-types';
 import {ModuleBE_BaseDB, PostWriteProcessingDataShape} from '@nu-art/db-api-backend';
-import type {DatabaseDef_CircleMember, DB_CircleMember} from '@nu-art/permissions-shared';
-import {DBDef_CircleMember} from '@nu-art/permissions-shared';
+import type {CircleMemberCard, DatabaseDef_CircleMember, DB_CircleMember} from '@nu-art/permissions-shared';
+import {DBDef_CircleMember, isPlainObject} from '@nu-art/permissions-shared';
 import {CollectionActionType} from '@nu-art/firebase-backend';
 import {Dispatcher} from '@nu-art/ts-common';
 import {circleWriteAllowed} from './circle-context.js';
@@ -22,6 +22,26 @@ export interface OnCircleMembershipChanged {
 
 const dispatcher_circleMembershipChanged = new Dispatcher<OnCircleMembershipChanged, '__onCircleMembershipChanged'>('__onCircleMembershipChanged');
 
+/**
+ * A card is a name and an optional picture. An email or any other field is refused.
+ * Example: `{name: 'Ada', email: 'ada@example.com'}` throws.
+ */
+export function assertCircleMemberCard(card?: CircleMemberCard): void {
+	if (card === undefined)
+		return;
+
+	if (!isPlainObject(card))
+		throw HttpCodes._4XX.BAD_REQUEST('A member card must be a plain object');
+
+	for (const [key, value] of Object.entries(card)) {
+		if (key !== 'name' && key !== 'avatar')
+			throw HttpCodes._4XX.BAD_REQUEST('A member card is a name and an optional picture');
+
+		if (typeof value === 'string' && value.includes('@'))
+			throw HttpCodes._4XX.BAD_REQUEST('A member card cannot contain an email');
+	}
+}
+
 export class ModuleBE_CircleMemberDB_Class
 	extends ModuleBE_BaseDB<DatabaseDef_CircleMember> {
 
@@ -35,6 +55,7 @@ export class ModuleBE_CircleMemberDB_Class
 	 * Who may write at all (the member or the owner group) is the row's writers.
 	 */
 	protected async preWriteProcessing(instance: DB_CircleMember, original?: DatabaseDef_CircleMember['dbType']): Promise<void> {
+		assertCircleMemberCard(instance.card);
 		if (!original) {
 			if (!circleWriteAllowed('create'))
 				throw HttpCodes._4XX.FORBIDDEN('A circle member is added only by creating the circle or accepting an invite');
