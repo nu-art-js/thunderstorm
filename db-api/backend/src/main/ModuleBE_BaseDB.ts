@@ -37,12 +37,22 @@ import {
 	UniqueId
 } from '@nu-art/ts-common';
 import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
-import {CollectionActionType, getActiveTransaction, MemKey_DeletedDocs, MongoCollection, MongoInterface} from '@nu-art/firebase-backend';
+import {
+	CollectionActionType,
+	getActiveTransaction,
+	MemKey_DeletedDocs,
+	MongoCollection,
+	MongoInterface,
+	type UpgradeInvalidRow,
+	upgradeStoredRow,
+	type UpgradeWriteResult
+} from '@nu-art/firebase-backend';
 import {
 	DBApiBEConfig,
 	DBEntityDependencies,
 	DBEntityDependencyError,
 	dispatch_CollectEntityDependencies,
+	dispatch_OnCollectionUpgraded,
 	EntityDependencyCollection,
 	getModuleBEConfig
 } from './storm-stubs.js';
@@ -59,6 +69,17 @@ export type DBApiConfig = BaseDBApiConfig & DBApiBEConfig;
 
 
 const CONST_DefaultWriteChunkSize = 200;
+
+/** How many times the upgrade reads and writes a row that another write keeps changing. */
+export const UpgradeWriteAttempts = 3;
+
+/** What one collection upgrade did. Rows in `invalid` and `changed` stay on their old version. */
+export type CollectionUpgradeReport = {
+	dbKey: string;
+	written: number;
+	invalid: UpgradeInvalidRow[];
+	changed: string[];
+};
 
 /**
  * An abstract base class used for implementing CRUD operations on a specific collection.
@@ -410,13 +431,49 @@ export abstract class ModuleBE_BaseDB<DatabaseProto extends DB_Prototype, Config
 		})).length === 0;
 	};
 
-	upgradeCollection = async (force = false) => {
-		return this.processCollection(async (instances) => {
-			const instancesToSave: DatabaseProto['dbType'][] = await this.upgradeInstances(instances, force);
+	/**
+	 * Upgrade every row of the collection and write it raw.
+	 * The upgrade steps only edit the rows they get. The raw write keeps each row's `__` fields and skips the module's write logic.
+	 * A row another write changed after the read is read again and upgraded again, up to {@link UpgradeWriteAttempts} times.
+	 * The caller must already be allowed to upgrade. ModuleBE_CollectionActions checks that.
+	 */
+	upgradeCollection = async (force = false): Promise<CollectionUpgradeReport> => {
+		const report: CollectionUpgradeReport = {dbKey: this.dbDef.dbKey, written: 0, invalid: [], changed: []};
+		let lastUpdated = 0;
 
-			// @ts-ignore
-			await this.collection.upgradeInstances(instancesToSave);
+		await this.processCollection(async (instances) => {
+			let rows = instances;
+			for (let attempt = 1; rows.length > 0; attempt++) {
+				const storedRows = new Map(rows.map(row => [row._id as string, upgradeStoredRow(row)]));
+				const toSave = await this.upgradeInstances(rows, force);
+				// @ts-ignore — MongoCollection.upgradeInstances is the upgrade's own raw save and is private to this call
+				const result: UpgradeWriteResult<DatabaseProto['dbType']> = await this.collection.upgradeInstances(toSave, storedRows);
+
+				report.written += result.written.length;
+				report.invalid.push(...result.invalid);
+				lastUpdated = result.written.reduce((latest, row) => Math.max(latest, row.__updated), lastUpdated);
+				if (result.changed.length === 0)
+					break;
+
+				if (attempt === UpgradeWriteAttempts) {
+					report.changed.push(...result.changed);
+					break;
+				}
+
+				// NEVER USE THIS CALL WITHOUT USER EXPLICIT CONSENT.
+				// Why: the rows changed after the read. The upgrade must read them again whatever the caller can read.
+				rows = await this.collection.query.unManipulatedQuery({where: {_id: {$in: result.changed}}} as unknown as FirestoreQuery<DatabaseProto['dbType']>);
+			}
 		});
+
+		if (report.invalid.length)
+			(this as any).logError(`Upgrade of '${this.dbDef.dbKey}' did not write ${report.invalid.length} invalid rows:`, report.invalid);
+		if (report.changed.length)
+			(this as any).logError(`Upgrade of '${this.dbDef.dbKey}' did not write ${report.changed.length} rows that kept changing:`, report.changed);
+		if (report.written > 0)
+			await dispatch_OnCollectionUpgraded.dispatchModuleAsync(this.dbDef.dbKey, lastUpdated);
+
+		return report;
 	};
 
 	processCollection = async (processInstances: (instances: DatabaseProto['dbType'][]) => Promise<void>) => {
@@ -424,15 +481,17 @@ export abstract class ModuleBE_BaseDB<DatabaseProto extends DB_Prototype, Config
 			throw new BadImplementationException('processCollection requires MongoCollection');
 
 		const itemsCount = this.config.chunksSize ?? CONST_DefaultWriteChunkSize;
-		const query = {limit: {page: 0, itemsCount}};
+		const limit = {page: 0, itemsCount};
+		// Pages by _id, so a rewrite cannot move a row to a page already read.
+		const query = {limit, orderBy: [{key: '_id', order: 'asc'}]} as FirestoreQuery<DatabaseProto['dbType']>;
 		let instances: DatabaseProto['dbType'][];
 
 		// NEVER USE THIS CALL WITHOUT USER EXPLICIT CONSENT.
 		// Why: upgrade walks every page of the collection. Filtered pages skip rows and leave them on the old version.
 		while ((instances = await this.collection.query.unManipulatedQuery(query)).length > 0) {
-			(this as any).logWarning(`Upgrading batch(${query.limit.page}) found instances(${instances.length}) for entity: "${this.dbDef.entityName}" ....`);
+			(this as any).logWarning(`Upgrading batch(${limit.page}) found instances(${instances.length}) for entity: "${this.dbDef.entityName}" ....`);
 			await processInstances(instances);
-			query.limit.page++;
+			limit.page++;
 		}
 	};
 

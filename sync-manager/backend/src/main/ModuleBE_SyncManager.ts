@@ -39,7 +39,7 @@ import {
 	resolveContent,
 	TypedMap
 } from '@nu-art/ts-common';
-import {ModuleBE_BaseDB, RuntimeBE_ModulesDB, type PostWriteProcessingDataShape} from '@nu-art/db-api-backend';
+import {ModuleBE_BaseDB, type OnCollectionUpgraded, RuntimeBE_ModulesDB, type PostWriteProcessingDataShape} from '@nu-art/db-api-backend';
 import {graph_ProjectSetup} from '@nu-art/action-processor-backend';
 import {
 	ApiDef_SyncManager,
@@ -99,7 +99,7 @@ export const DispatchKey_SyncBackfill = asDispatchKey('setup.sync-manager-backfi
 
 export class ModuleBE_SyncManager_Class
 	extends Module<SyncManagerBEConfig>
-	implements OnModuleCleanupV2, OnSyncEnvCompleted {
+	implements OnModuleCleanupV2, OnSyncEnvCompleted, OnCollectionUpgraded {
 
 	public collection!: MongoCollection<DatabaseDef_DeletedDoc>;
 
@@ -118,6 +118,11 @@ export class ModuleBE_SyncManager_Class
 		super();
 		this.setMinLevel(LogLevel.Debug);
 		this.setDefaultConfig({retainDeletedCount: 1000});
+	}
+
+	/** A collection upgrade writes without post-write logic. Clients pull its rows by the moved lastUpdated. */
+	async __onCollectionUpgraded(dbKey: string, lastUpdated: number) {
+		await this.bumpLastUpdated(lastUpdated, [dbKey]);
 	}
 
 	async __onSyncEnvCompleted(env: string, baseUrl: string, requiredHeaders: TypedMap<string>) {

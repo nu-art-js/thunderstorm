@@ -46,7 +46,16 @@ import {DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user
 import {HttpCodes} from '@nu-art/api-types';
 import {dispatcher_readerRemoving, type ShareTargetApprover, type ShareTargetRequest} from '../document-share-events.js';
 import {dispatcher_accountAccessChanged} from '../access-change-events.js';
-import {developerAdminGroupIds, developerRunActionsScopeId, groupsMissingDeveloperRunActions, permissionsAdminScopeEntries, retainDeclaredGroupMembers, scopeEntriesForDefinedGroup, shouldStampDeveloperAdminGroups} from '../developer-admin-scope.js';
+import {
+	developerAdminGroupIds,
+	developerRunActionsScopeId,
+	groupsMissingDeveloperRunActions,
+	missingPermissionsAdminScopeValues,
+	permissionsAdminScopeEntries,
+	retainDeclaredGroupMembers,
+	scopeEntriesForDefinedGroup,
+	shouldStampDeveloperAdminGroups
+} from '../developer-admin-scope.js';
 
 export type ShareAccessContext = Partial<DocumentAccessInner>;
 
@@ -469,6 +478,8 @@ class ModuleBE_Permissions_Class
 			this.logDebug(`__onUserLogin: resolveAdditionalGroupMemberships done`);
 			await this.ensureDeveloperScopeOnAdminGroups();
 			this.logDebug(`__onUserLogin: ensureDeveloperScopeOnAdminGroups done`);
+			await this.ensurePermissionsAdminScopeValues();
+			this.logDebug(`__onUserLogin: ensurePermissionsAdminScopeValues done`);
 			await this.scheduleAccountPermissionsRefresh(account._id);
 			this.logDebug(`__onUserLogin: scheduleAccountPermissionsRefresh done`);
 		});
@@ -1304,6 +1315,25 @@ class ModuleBE_Permissions_Class
 		});
 		if (dirty.length > 0)
 			await ModuleBE_AccessGroupDB.set.all(dirty);
+	}
+
+	/**
+	 * A scope value added to Permissions Admin after the group was stored reaches it on the next sign-in.
+	 * Example: collection:upgrade reaches a deployment whose setup ran before that scope existed.
+	 */
+	async ensurePermissionsAdminScopeValues() {
+		const admin = await ModuleBE_AccessGroupDB.query.unique(GroupId_PermissionsAdmin);
+		const missing = missingPermissionsAdminScopeValues(admin);
+		if (!admin || missing.length === 0)
+			return;
+
+		const entities = missing.map(({key, value}) => ({_id: permissionScopeId(key, value), key, value}));
+		await ModuleBE_PermissionScopeDB.set.all(entities);
+		await ModuleBE_AccessGroupDB.set.item({
+			...admin,
+			scopeEntries: filterDuplicates([...(admin.scopeEntries ?? []), ...entities.map(entity => entity._id)]),
+		});
+		this.logInfoBold(`Permissions Admin gained ${entities.map(({key, value}) => `${key}:${value}`).join(', ')}`);
 	}
 
 	private async ensurePermissionsAdminGroup() {

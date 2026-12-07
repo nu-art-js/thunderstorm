@@ -1,7 +1,7 @@
 import {filterDuplicates, type UniqueId} from '@nu-art/ts-common';
 import {hashToUniqueId} from '@nu-art/db-api-shared';
 import type {DatabaseDef_AccessGroup, PermissionScope} from '@nu-art/permissions-shared';
-import {PermissionScope_Developer, PermissionScope_ServiceAccount, permissionScopeId} from '@nu-art/permissions-shared';
+import {PermissionScope_Collection, PermissionScope_Developer, PermissionScope_ServiceAccount, permissionScopeId} from '@nu-art/permissions-shared';
 
 type GroupId = DatabaseDef_AccessGroup['dbKey'];
 
@@ -14,14 +14,32 @@ export function developerRunActionsScopeId() {
 	return permissionScopeId(PermissionScope_Developer.key, 'run-actions');
 }
 
-export function permissionsAdminScopeEntries() {
+/** The scope values Permissions Admin holds. */
+export function permissionsAdminScopeValues(): {key: string; value: string}[] {
 	return [
-		permissionScopeId('permissions-ui', 'view'),
-		permissionScopeId('access-group', 'create'),
-		permissionScopeId('access-group', 'assign-scope'),
-		permissionScopeId(PermissionScope_ServiceAccount.key, 'run'),
-		developerRunActionsScopeId(),
+		{key: 'permissions-ui', value: 'view'},
+		{key: 'access-group', value: 'create'},
+		{key: 'access-group', value: 'assign-scope'},
+		{key: PermissionScope_ServiceAccount.key, value: 'run'},
+		{key: PermissionScope_Developer.key, value: 'run-actions'},
+		{key: PermissionScope_Collection.key, value: 'upgrade'},
 	];
+}
+
+export function permissionsAdminScopeEntries() {
+	return permissionsAdminScopeValues().map(({key, value}) => permissionScopeId(key, value));
+}
+
+/**
+ * The Permissions Admin scope values the stored group lacks. None when the group does not exist yet.
+ * Example: a group stored before collection:upgrade existed lacks only that value.
+ */
+export function missingPermissionsAdminScopeValues(admin: {scopeEntries?: readonly UniqueId[]} | undefined) {
+	if (!admin)
+		return [];
+
+	const held = new Set(admin.scopeEntries ?? []);
+	return permissionsAdminScopeValues().filter(({key, value}) => !held.has(permissionScopeId(key, value)));
 }
 
 /** Permissions Admin must already exist and must not already hold run-actions. */

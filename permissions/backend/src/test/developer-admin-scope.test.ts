@@ -7,14 +7,16 @@
 import {expect} from 'chai';
 import {hashToUniqueId} from '@nu-art/db-api-shared';
 import {MemStorage} from '@nu-art/ts-common/mem-storage';
-import {definePermissionScope, PermissionScope_Developer, permissionScopeId} from '@nu-art/permissions-shared';
+import {definePermissionScope, PermissionScope_Collection, PermissionScope_Developer, permissionScopeId} from '@nu-art/permissions-shared';
 import {ModuleBE_PermissionsAssert} from '../main/modules/ModuleBE_PermissionsAssert.js';
 import {MemKey_UserScopePermissions} from '../main/consts.js';
 import {
 	developerAdminGroupIds,
 	developerRunActionsScopeId,
 	groupsMissingDeveloperRunActions,
+	missingPermissionsAdminScopeValues,
 	permissionsAdminScopeEntries,
+	permissionsAdminScopeValues,
 	retainDeclaredGroupMembers,
 	scopeEntriesForDefinedGroup,
 	shouldStampDeveloperAdminGroups,
@@ -58,6 +60,56 @@ describe('developer admin scope', () => {
 		expect(entries).to.include(permissionScopeId('access-group', 'create'));
 		expect(entries).to.include(permissionScopeId('access-group', 'assign-scope'));
 		expect(entries).to.include(permissionScopeId('service-account', 'run'));
+	});
+
+	it('puts collection:upgrade on Permissions Admin', () => {
+		expect(permissionsAdminScopeEntries()).to.include(permissionScopeId(PermissionScope_Collection.key, 'upgrade'));
+		expect(PermissionScope_Collection.values).to.deep.equal(['upgrade']);
+	});
+
+	it('lists the Permissions Admin scope values a stored group lacks', () => {
+		const upgradeId = permissionScopeId(PermissionScope_Collection.key, 'upgrade');
+		const withoutUpgrade = permissionsAdminScopeEntries().filter(id => id !== upgradeId);
+		expect(missingPermissionsAdminScopeValues({scopeEntries: withoutUpgrade})).to.deep.equal([{key: 'collection', value: 'upgrade'}]);
+		expect(missingPermissionsAdminScopeValues({scopeEntries: permissionsAdminScopeEntries()})).to.deep.equal([]);
+		expect(missingPermissionsAdminScopeValues({})).to.deep.equal(permissionsAdminScopeValues());
+		expect(missingPermissionsAdminScopeValues(undefined)).to.deep.equal([]);
+	});
+
+	describe('collection upgrade guard', () => {
+		const expectForbidden = (scopes: string[], text: string) => new MemStorage().init(async () => {
+			MemKey_UserScopePermissions.set(scopes);
+			try {
+				ModuleBE_PermissionsAssert.assertCollectionUpgrade();
+			} catch (e: any) {
+				expect(e.responseCode).to.equal(403);
+				expect(String(e.message)).to.contain(text);
+				return;
+			}
+			expect.fail('expected 403');
+		});
+
+		it('passes with collection:upgrade and service-account:run', async () => {
+			await new MemStorage().init(async () => {
+				MemKey_UserScopePermissions.set(['collection:upgrade', 'service-account:run']);
+				ModuleBE_PermissionsAssert.assertCollectionUpgrade();
+			});
+		});
+
+		it('refuses a caller with neither scope', () => expectForbidden([], 'collection'));
+
+		it('refuses a caller with collection:upgrade only', () => expectForbidden(['collection:upgrade'], 'service-account'));
+
+		it('refuses a caller with service-account:run only', () => expectForbidden(['service-account:run'], 'collection'));
+
+		it('refuses a developer and permissions admin without collection:upgrade', () =>
+			expectForbidden(['developer:run-actions', 'permissions-ui:view', 'access-group:assign-scope', 'service-account:run'], 'collection'));
+
+		it('refuses a request with no loaded permissions', async () => {
+			await new MemStorage().init(async () => {
+				expect(() => ModuleBE_PermissionsAssert.assertCollectionUpgrade()).to.throw();
+			});
+		});
 	});
 
 	it('selects admin groups by definition key, including a group stored under a short key', () => {

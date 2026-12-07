@@ -20,9 +20,11 @@
 
 export type {BaseDBDefBE, BaseDBDefBE_Dependency, DBApiBEConfigShape, PostWriteProcessingDataShape, PreWriteInterceptor, PostWriteInterceptor, QueryInterceptor, PreDeleteInterceptor} from './backend-types.js';
 export type {CrudJoinHopSpec, CrudJoinQuerySpec, CrudJoinRow} from './join-query-types.js';
-export {ModuleBE_BaseDB, BaseDBApiConfig, DBApiConfig, RuntimeBE_ModulesDB} from './ModuleBE_BaseDB.js';
+export {ModuleBE_BaseDB, BaseDBApiConfig, DBApiConfig, RuntimeBE_ModulesDB, UpgradeWriteAttempts} from './ModuleBE_BaseDB.js';
+export type {CollectionUpgradeReport} from './ModuleBE_BaseDB.js';
 export {migrateCollection} from './migrate-collection.js';
 export {ModuleBE_BaseApi_Class, createApisForDBModule, RuntimeBE_ModulesAPI} from './ModuleBE_BaseApi.js';
-export type {DBApiBEConfig, DBEntityDependencies, DBEntityDependencyError, EntityDependencyCollection} from './storm-stubs.js';
-export {getModuleBEConfig, dispatch_CollectEntityDependencies} from './storm-stubs.js';
-export {ModuleBE_CollectionActions} from './ModuleBE_CollectionActions.js';
+export type {DBApiBEConfig, DBEntityDependencies, DBEntityDependencyError, EntityDependencyCollection, OnCollectionUpgraded} from './storm-stubs.js';
+export {getModuleBEConfig, dispatch_CollectEntityDependencies, dispatch_OnCollectionUpgraded} from './storm-stubs.js';
+export {ModuleBE_CollectionActions, ModuleBE_CollectionActions_Class, collectionUpgradeFailures} from './ModuleBE_CollectionActions.js';
+export type {CollectionUpgradeGuard, CollectionUpgradeFailure} from './ModuleBE_CollectionActions.js';

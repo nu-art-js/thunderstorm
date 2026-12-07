@@ -51,6 +51,7 @@ import {assertUniqueId, CollectionHooks} from './collection-hooks.js';
 import type {ClientSession, Collection as MongoDriverCollection, Db as MongoDriverDb, Document, UpdateFilter} from 'mongodb';
 import {MemStorage} from '@nu-art/ts-common/mem-storage';
 import {bsonBytes, splitByCommandBytes} from './mongo-command-size.js';
+import {restoreSystemFields, type UpgradeInvalidRow, type UpgradeStoredRow, upgradeValidationView, type UpgradeWriteResult} from './upgrade-write.js';
 
 /** Firestore Mongo and DocumentDB reject getMore inside a transaction. One find must fit one batch. */
 const TxFindPageSize = 100;
@@ -112,6 +113,9 @@ const sameSearchFields = (
 			return false;
 	return true;
 };
+
+/** The `__` keys every row's validator defines. The upgrade validates these and drops the rest. */
+const UpgradeCoreSystemKeys = Object.keys(DB_Object_validator).filter(key => key.startsWith('__'));
 
 const getDbDefValidator = <Proto extends DB_Prototype>(dbDef: Database<Proto>) => {
 	if (typeof dbDef.modifiablePropsValidator === 'object' && typeof dbDef.generatedPropsValidator === 'object')
@@ -456,41 +460,75 @@ export class MongoCollection<Proto extends DB_Prototype>
 	});
 
 	/**
-	 * Persist instances already upgraded by {@link ModuleBE_BaseDB.upgradeCollection}.
-	 * Mirrors FirestoreCollection.upgradeInstances — callable via ts-ignore from db-api.
-	 * Loads existing rows unmanipulated so access filters do not drop docs mid-migrate.
+	 * The collection upgrade's own save. Only ModuleBE_BaseDB.upgradeCollection calls it, through ts-ignore.
+	 * It writes the upgraded rows as they are. No pre-write logic, no access check, no post-write logic runs.
+	 * Each row keeps the `__` fields it was read with, gets the latest `_v` and a new `__updated`, and must validate.
+	 * A row replaces the stored one only while the stored `__updated` is still the one read.
+	 * Example: a user saves row A between the read and this write. A is left alone and returned in `changed`.
 	 */
-	// @ts-ignore — invoked from ModuleBE_BaseDB.upgradeCollection (same pattern as FirestoreCollection)
-	private upgradeInstances = async (items: (Proto['uiType'] | Proto['dbType'])[]): Promise<Proto['dbType'][]> => {
-		if (this.getSession())
-			return this._setAll(items, false, true);
+	// @ts-ignore — invoked from ModuleBE_BaseDB.upgradeCollection only
+	private upgradeInstances = async (items: Proto['dbType'][], storedRows: ReadonlyMap<string, UpgradeStoredRow>): Promise<UpgradeWriteResult<Proto['dbType']>> => {
+		const now = currentTimeMillis();
+		const version = this.getVersion();
+		const invalid: UpgradeInvalidRow[] = [];
+		const ready: {item: Proto['dbType'], readUpdated: number | null}[] = [];
 
-		return this.runTransactionInChunks(items, (chunk) => this._setAll(chunk, false, true), item => bsonBytes({
-			replaceOne: {filter: {_id: (item as {_id?: string})._id}, replacement: item, upsert: true},
-		}));
+		for (const item of items) {
+			const stored = storedRows.get(item._id);
+			if (!stored)
+				throw new MUSTNeverHappenException(`Upgrade row ${item._id} of '${this.dbDef.dbKey}' was not read before the write`);
+
+			restoreSystemFields(item as unknown as Record<string, unknown>, stored);
+			item.__updated = now;
+			item._v = version;
+			try {
+				this.validateItem(upgradeValidationView(item, UpgradeCoreSystemKeys));
+			} catch (e: unknown) {
+				invalid.push({_id: item._id, error: errorText(e)});
+				continue;
+			}
+
+			ready.push({item, readUpdated: stored.__updated ?? null});
+		}
+
+		if (!ready.length)
+			return {written: [], invalid, changed: []};
+
+		this.assertNoDuplicatedIds(ready.map(({item}) => item), 'upgradeInstances');
+		await this.bulkWriteWithinCommandLimit(ready.map(({item, readUpdated}) => ({
+			replaceOne: {
+				filter: {_id: item._id, __updated: readUpdated},
+				replacement: item,
+				upsert: false,
+			},
+		})));
+
+		// A replace that matched nothing leaves the stored stamp. Those rows changed or were deleted after the read.
+		const ids = ready.map(({item}) => item._id);
+		const landed = await this.mongoCollection
+			.find({_id: {$in: ids}, __updated: now} as any, {projection: {_id: 1}, ...this.sessionOpts()})
+			.toArray();
+		const landedIds = new Set(landed.map(row => row._id as string));
+		return {
+			written: ready.map(({item}) => item).filter(item => landedIds.has(item._id)),
+			invalid,
+			changed: ids.filter(id => !landedIds.has(id)),
+		};
 	};
 
-	private _setAll = async (
-		items: (Proto['uiType'] | Proto['dbType'])[],
-		performUpgrade = true,
-		unmanipulatedExisting = false,
-	): Promise<Proto['dbType'][]> => {
+	private _setAll = async (items: (Proto['uiType'] | Proto['dbType'])[]): Promise<Proto['dbType'][]> => {
 		const ids = items.map(item => {
 			(item as any)._id = this.assertUniqueId(item);
 			return (item as any)._id as string;
 		});
-		const existingItems = filterInstances(
-			unmanipulatedExisting
-				? await Promise.all(ids.map(id => this.query.uniqueUnmanipulated(id as Proto['uniqueParam'])))
-				: await this.query.all(ids as Proto['uniqueParam'][]),
-		);
+		const existingItems = filterInstances(await this.query.all(ids as Proto['uniqueParam'][]));
 		const existingMap = new Map(existingItems.map(item => [item._id, item]));
 
 		const preparedItems = await Promise.all(items.map(async (item) => {
 			const existing = existingMap.get((item as any)._id);
 			return !exists(existing)
-				? await this.prepareForCreate(item, performUpgrade)
-				: await this.prepareForSet(item as Proto['dbType'], existing!, performUpgrade);
+				? await this.prepareForCreate(item)
+				: await this.prepareForSet(item as Proto['dbType'], existing!);
 		}));
 
 		this.assertNoDuplicatedIds(preparedItems, 'set.all');

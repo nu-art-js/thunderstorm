@@ -27,6 +27,7 @@ export * from './mongo/consts.js';
 export * from './mongo/MongoCollection.js';
 export * from './mongo/MongoInterface.js';
 export * from './mongo/MongoWrapperBE.js';
+export * from './mongo/upgrade-write.js';
 
 export * from './push/PushMessagesWrapperBE.js';
 export * from './push/types.js';
