@@ -48,12 +48,15 @@ export class ModuleBE_LoginAttemptDB_Class
 		});
 	};
 
-	private collectLoginMetadata = (): LoginMetadata => {
+	/**
+	 * A sign-in that is not a password login may come with no body. Example: a Google sign-in's GET callback records no deviceId.
+	 */
+	collectLoginMetadata = (): LoginMetadata => {
 		const request = MemKey_HttpRequest.get();
 
 		return filterKeys({
-			ipAddress: (request.headers['x-forwarded-for'] as string) || request.socket.remoteAddress,
-			deviceId: request.body.deviceId
+			ipAddress: (request.headers['x-forwarded-for'] as string) || request.socket?.remoteAddress,
+			deviceId: request.body?.deviceId
 		});
 	};
 }
