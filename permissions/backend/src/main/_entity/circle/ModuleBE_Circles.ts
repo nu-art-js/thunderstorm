@@ -163,11 +163,6 @@ export class ModuleBE_Circles_Class
 		await ModuleBE_Permissions.unshareReader(body.dbKey, body.id, body.groupId);
 	}
 
-	@ApiHandler(ApiDef_DocumentShare.leave)
-	async handleLeaveShare(body: API_DocumentShare['leave']['Body']): Promise<void> {
-		await ModuleBE_Permissions.leave(body.dbKey, body.id);
-	}
-
 	// --- Circle operations ---
 
 	/** Any signed-in human. Creates the circle group, the owner group, the circles row and the owner's member row. */

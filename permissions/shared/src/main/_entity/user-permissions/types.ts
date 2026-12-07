@@ -17,4 +17,14 @@ export type UI_UserPermissions = DatabaseDef_UserPermissions['uiType'];
 export type DB_UserPermissions = DB_Object<DBKey> & {
 	scopeEntries: string[];
 	accessIds: ScopedAccessIds;
+	/**
+	 * When this account's access ids last changed. A browser that synced before it re-downloads every collection.
+	 * Example: Harel leaves Nu-Art at 1000, so his next sync of every collection is a full sync.
+	 */
+	accessChangedAt?: number;
+	/**
+	 * Per collection: when a row of it was shared with, or unshared from, a group this account is in.
+	 * Example: Adam unshares Work Cursor from Nu-Art at 1000, so Harel's `mcp-clients` gets 1000.
+	 */
+	collectionAccessChangedAt?: Record<string, number>;
 };

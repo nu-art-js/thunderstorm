@@ -1,4 +1,4 @@
-import {_keys, ApiException, asDispatchKey, BadImplementationException, batchActionParallel, Dispatcher, filterDuplicates, filterInstances, flatArray, Module, OnDispatch, UniqueId} from '@nu-art/ts-common';
+import {_keys, ApiException, asDispatchKey, BadImplementationException, batchActionParallel, currentTimeMillis, Dispatcher, exists, filterDuplicates, filterInstances, flatArray, Module, OnDispatch, UniqueId} from '@nu-art/ts-common';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
 import type {DB_Prototype} from '@nu-art/db-api-shared';
 import {hashToUniqueId, stringToUniqueId} from '@nu-art/db-api-shared';
@@ -38,13 +38,14 @@ import {
 	registerTransactionPreClose,
 	type TransactionWrapper,
 } from '@nu-art/firebase-backend';
-import {MemKey_ServiceAccountId, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
+import {MemKey_ServiceAccountId, MemKey_SessionExtraReaders, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
 import {type AccessContextResolver, wireDocumentAccess, withDocumentAccessBypass} from '../document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
 import {DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
 import {HttpCodes} from '@nu-art/api-types';
 import {dispatcher_readerRemoving, type ShareTargetApprover, type ShareTargetRequest} from '../document-share-events.js';
+import {dispatcher_accountAccessChanged} from '../access-change-events.js';
 import {developerAdminGroupIds, developerRunActionsScopeId, groupsMissingDeveloperRunActions, permissionsAdminScopeEntries, retainDeclaredGroupMembers, scopeEntriesForDefinedGroup, shouldStampDeveloperAdminGroups} from '../developer-admin-scope.js';
 
 export type ShareAccessContext = Partial<DocumentAccessInner>;
@@ -98,6 +99,10 @@ type SAAccessIdCacheEntry = { value: ScopedAccessIds; expiresAt: number };
 
 // Global default SA access-id cache TTL (used when a SA declares no directive).
 const DefaultSAAccessIdCacheTtlMs = 60_000;
+
+/** Order-free form of an account's access ids. Example: `{self: [b, a]}` and `{self: [a, b]}` give the same key. */
+const accessIdsKey = (accessIds: ScopedAccessIds | undefined): string =>
+	Object.keys(accessIds ?? {}).sort().map(scope => `${scope}:${[...(accessIds![scope] ?? [])].sort().join(',')}`).join('|');
 
 // --- Well-known group IDs ---
 
@@ -214,18 +219,32 @@ class ModuleBE_Permissions_Class
 	};
 
 	/** Scoped to accountId — owner must delete superseded rows on session reissue/rotate. */
-	private readonly sessionAccessResolver = (item: DatabaseDef_Session['uiType']): DocumentAccessFields => {
+	private readonly sessionAccessResolver = async (item: DatabaseDef_Session['uiType']): Promise<DocumentAccessFields> => {
 		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(item.accountId!);
+		const extraReaders = filterDuplicates([...MemKey_SessionExtraReaders.get([]), ...await this.linkedSessionExtraReaders(item, personalGroupId)]);
 		return {
 			__access: {
 				owners: [personalGroupId],
-				readers: [personalGroupId, GroupId_BootstrapServiceAccount],
+				readers: [personalGroupId, GroupId_BootstrapServiceAccount, ...extraReaders],
 				writers: [personalGroupId, GroupId_BootstrapServiceAccount],
 				creators: [],
 				deleters: [personalGroupId, GroupId_BootstrapServiceAccount],
 			}
 		};
 	};
+
+	/**
+	 * The extra readers of the session a refresh replaces. A refresh writes a new row, so without this they would be lost.
+	 * Example: Erin's sign-in to Alice's connection refreshes, and Alice still reads the new row.
+	 */
+	private async linkedSessionExtraReaders(item: DatabaseDef_Session['uiType'], personalGroupId: UniqueId): Promise<UniqueId[]> {
+		if (!item.linkedSessionId)
+			return [];
+
+		const linked = await ModuleBE_SessionDB.query.uniqueUnmanipulated(item.linkedSessionId as DatabaseDef_Session['id']) as {__access?: DocumentAccessInner} | undefined;
+		const base = new Set<string>([personalGroupId, GroupId_BootstrapServiceAccount, GroupId_PermissionsAdmin]);
+		return (linked?.__access?.readers ?? []).filter(id => !base.has(id));
+	}
 
 	protected init() {
 		super.init();
@@ -298,6 +317,7 @@ class ModuleBE_Permissions_Class
 	async shareReader(dbKey: string, id: UniqueId, groupId: UniqueId): Promise<void> {
 		const {mongoCol} = await this.loadRowForReaderChange(dbKey, id, groupId, 'share');
 		await this.updateReaders(mongoCol, dbKey, id, {$addToSet: {'__access.readers': groupId}});
+		await this.stampCollectionAccessChange(dbKey, groupId);
 	}
 
 	/** Caller must write or own the row. `__onReaderRemoving` is awaited, then `groupId` leaves the row's readers. */
@@ -305,28 +325,7 @@ class ModuleBE_Permissions_Class
 		const {mongoCol} = await this.loadRowForReaderChange(dbKey, id, groupId, 'unshare');
 		await dispatcher_readerRemoving.dispatchModuleAsync({dbKey, id, groupIds: [groupId]});
 		await this.updateReaders(mongoCol, dbKey, id, {$pull: {'__access.readers': groupId}});
-	}
-
-	/**
-	 * A reader drops the row: only the caller's own id leaves readers.
-	 * Order: read through the caller's filter, then `__onReaderRemoving`, then the pull.
-	 */
-	async leave(dbKey: string, id: UniqueId): Promise<void> {
-		this.assertNotSystemShare();
-		const dbModule = this.resolveDbModule(dbKey);
-		const mongoCol = this.assertMongoCollection(dbModule);
-		const entity = await dbModule.query.unique(id);
-		if (!entity)
-			throw HttpCodes._4XX.NOT_FOUND(`Entity not found: ${dbKey}/${id}`);
-
-		const selfIds = MemKey_UserAccessIds.get({})[AccessScope_Self] ?? [];
-		const readers: UniqueId[] = (entity as { __access?: Partial<DocumentAccessInner> }).__access?.readers ?? [];
-		const ownId = selfIds.find(selfId => readers.includes(selfId));
-		if (!ownId)
-			throw HttpCodes._4XX.FORBIDDEN('The caller is not a reader of this document');
-
-		await dispatcher_readerRemoving.dispatchModuleAsync({dbKey, id, groupIds: [ownId]});
-		await this.updateReaders(mongoCol, dbKey, id, {$pull: {'__access.readers': ownId}});
+		await this.stampCollectionAccessChange(dbKey, groupId);
 	}
 
 	private async loadRowForReaderChange(dbKey: string, id: UniqueId, groupId: UniqueId, action: ShareTargetRequest['action']) {
@@ -344,7 +343,7 @@ class ModuleBE_Permissions_Class
 		return {entity, mongoCol};
 	}
 
-	/** Share, unshare and leave act for a caller, never in the bootstrap system context. */
+	/** Share and unshare act for a caller, never in the bootstrap system context. */
 	private assertNotSystemShare(): void {
 		if (MemKey_ServiceAccountId.get('') === ServiceAccountId_Bootstrap)
 			throw HttpCodes._4XX.FORBIDDEN('Reader shares never run in a system context');
@@ -360,8 +359,9 @@ class ModuleBE_Permissions_Class
 			throw HttpCodes._4XX.FORBIDDEN('Write access required to share a document');
 	}
 
+	/** The row's `__updated` moves too, so a browser that still reads it gets the new readers on its next delta sync. */
 	private async updateReaders(mongoCol: MongoCollection<any>, dbKey: string, id: UniqueId, update: Record<string, any>): Promise<void> {
-		const result = await mongoCol.mongoCollection.updateOne({_id: id} as any, update);
+		const result = await mongoCol.mongoCollection.updateOne({_id: id} as any, {...update, $set: {__updated: currentTimeMillis()}});
 		if (result.matchedCount === 0)
 			throw HttpCodes._4XX.NOT_FOUND(`Entity disappeared during share: ${dbKey}/${id}`);
 	}
@@ -619,8 +619,60 @@ class ModuleBE_Permissions_Class
 			} as DB_UserPermissions;
 		}));
 
-		if (entitiesToUpsert.length > 0)
-			await ModuleBE_UserPermissionsDB.set.all(entitiesToUpsert);
+		await this.writeUserPermissions(entitiesToUpsert);
+	}
+
+	/**
+	 * Writes materialized rows. Each keeps its stored change stamps; a row whose access ids differ from the stored ones gets `accessChangedAt`.
+	 * Then `__onAccountAccessChanged` for those accounts.
+	 * Example: Harel leaves Nu-Art, his ids lose the Nu-Art group, so his row gets `accessChangedAt` and his browser full-syncs.
+	 */
+	private async writeUserPermissions(rows: DB_UserPermissions[]): Promise<void> {
+		if (rows.length === 0)
+			return;
+
+		const stored = filterInstances(await ModuleBE_UserPermissionsDB.query.all(rows.map(row => row._id)));
+		const storedById = new Map(stored.map(row => [row._id, row]));
+		const at = currentTimeMillis();
+		const changed: UniqueId[] = [];
+		for (const row of rows) {
+			const previous = storedById.get(row._id);
+			if (previous?.collectionAccessChangedAt)
+				row.collectionAccessChangedAt = previous.collectionAccessChangedAt;
+
+			if (previous && accessIdsKey(previous.accessIds) === accessIdsKey(row.accessIds)) {
+				if (exists(previous.accessChangedAt))
+					row.accessChangedAt = previous.accessChangedAt;
+				continue;
+			}
+
+			row.accessChangedAt = at;
+			changed.push(row._id);
+		}
+
+		await ModuleBE_UserPermissionsDB.set.all(rows);
+		if (changed.length > 0)
+			await dispatcher_accountAccessChanged.dispatchModuleAsync({accountIds: changed, at});
+	}
+
+	/**
+	 * A row of `dbKey` was shared with, or unshared from, `groupId`. Every account in that group gets the collection stamp.
+	 * Example: Adam unshares Work Cursor from Nu-Art, so Harel's `mcp-clients` stamp moves and his browser re-downloads that collection.
+	 */
+	private async stampCollectionAccessChange(dbKey: string, groupId: UniqueId): Promise<void> {
+		// Bookkeeping after the caller's share or unshare passed its checks: permission rows are written by the system only.
+		await this.runAsSystemContext([], async () => {
+			const allGroups = await ModuleBE_AccessGroupDB.query.where({});
+			const accountIds = this.affectedAccountIds({groupIds: [groupId], memberIds: []}, allGroups);
+			if (accountIds.length === 0)
+				return;
+
+			const at = currentTimeMillis();
+			const rows = filterInstances(await ModuleBE_UserPermissionsDB.query.all(accountIds.map(id => stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(id))));
+			rows.forEach(row => row.collectionAccessChangedAt = {...row.collectionAccessChangedAt, [dbKey]: at});
+			await ModuleBE_UserPermissionsDB.set.all(rows);
+			await dispatcher_accountAccessChanged.dispatchModuleAsync({accountIds: rows.map(row => row._id), dbKeys: [dbKey], at});
+		});
 	}
 
 	async recomputePermissionsForAllUsers(): Promise<void> {
@@ -643,7 +695,7 @@ class ModuleBE_Permissions_Class
 				} as DB_UserPermissions;
 			}));
 
-			await ModuleBE_UserPermissionsDB.set.all(entitiesToUpsert);
+			await this.writeUserPermissions(entitiesToUpsert);
 		});
 	}
 

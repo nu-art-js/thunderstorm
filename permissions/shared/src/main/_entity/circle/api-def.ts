@@ -45,16 +45,14 @@ export const ApiDef_Circles: ApiDefResolver<API_Circles> = {
 };
 
 export type Request_ShareReader = { dbKey: string; id: UniqueId; groupId: UniqueId };
-export type Request_LeaveShare = { dbKey: string; id: UniqueId };
 
+/** A row is shared with a circle only. A member drops a shared row by leaving the circle, never the row. */
 export type API_DocumentShare = {
 	shareReader: BodyApi<void, Request_ShareReader>;
 	unshareReader: BodyApi<void, Request_ShareReader>;
-	leave: BodyApi<void, Request_LeaveShare>;
 };
 
 export const ApiDef_DocumentShare: ApiDefResolver<API_DocumentShare> = {
 	shareReader: {method: HttpMethod.POST, path: '/v1/permissions/share/reader/add'},
 	unshareReader: {method: HttpMethod.POST, path: '/v1/permissions/share/reader/remove'},
-	leave: {method: HttpMethod.POST, path: '/v1/permissions/share/leave'},
 };

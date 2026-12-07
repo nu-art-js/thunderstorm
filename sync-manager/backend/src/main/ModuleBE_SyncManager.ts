@@ -29,7 +29,6 @@ import {
 	currentTimeMillis,
 	DB_Object,
 	dispatch_onApplicationException,
-	exists,
 	filterDuplicates,
 	filterInstances,
 	LogLevel,
@@ -62,6 +61,7 @@ import type {DatabaseDef_DeletedDoc, DB_DeletedDoc} from './deleted-doc/types.js
 import {DBDef_DeletedDoc} from './deleted-doc/db-def.js';
 import {ApiHandler, HttpServer} from '@nu-art/http-server';
 import {syncNotificationsSuppressed, syncWriteEffect} from './sync-notifications.js';
+import {needsFullSync} from './full-sync.js';
 import {emptyWrittenSync, MemKey_WrittenSync, recordWrittenSync} from './written-sync.js';
 
 export interface OnSyncEnvCompleted {
@@ -196,6 +196,7 @@ export class ModuleBE_SyncManager_Class
 		const dbNameToModuleMap = arrayToMap(permissibleModules, (item: ModuleBE_BaseDB<any>) => item.dbDef.dbKey);
 		const syncDataResponse: (NoNeedToSyncModule | DeltaSyncModule | FullSyncModule)[] = [];
 		const upToDateSyncData = await this.getOrCreateSyncData();
+		const callerAccessChangedAt = await this.callerAccessChangedAtResolver();
 
 		await Promise.all(body.modules.map(async syncRequest => {
 			const moduleToCheck = dbNameToModuleMap[syncRequest.dbKey] as ModuleBE_BaseDB<any>;
@@ -203,7 +204,7 @@ export class ModuleBE_SyncManager_Class
 				return this.logError(`Calculating collections to sync, failing to find dbKey: ${syncRequest.dbKey}`);
 
 			const remoteSyncData = upToDateSyncData[syncRequest.dbKey] ?? {lastUpdated: 0, oldestDeleted: 0};
-			if (syncRequest.lastUpdated === 0 && remoteSyncData.lastUpdated > 0 || exists(remoteSyncData.oldestDeleted) && remoteSyncData.oldestDeleted > syncRequest.lastUpdated) {
+			if (needsFullSync(syncRequest.lastUpdated, remoteSyncData, callerAccessChangedAt?.(syncRequest.dbKey))) {
 				syncDataResponse.push({
 					dbKey: syncRequest.dbKey,
 					sync: SmartSync_FullSync,
@@ -481,7 +482,36 @@ export class ModuleBE_SyncManager_Class
 	private filterModules = async (modules: ModuleBE_BaseDB<any>[]) => {
 		return modules;
 	};
+
+	/**
+	 * The app tells, per caller, when their access to a collection last changed. A browser whose stamp is older gets a full sync.
+	 * Pair it with `bumpLastUpdated` at the same time, so the full sync returns a stamp past the change and does not repeat.
+	 * Example: Harel left Nu-Art at 1000 and his browser holds 900, so his next sync of every collection is full.
+	 */
+	setCallerAccessChangedAtResolver = (resolver: CallerAccessChangedAtResolver) => {
+		this.callerAccessChangedAtResolver = resolver;
+	};
+
+	private callerAccessChangedAtResolver: CallerAccessChangedAtResolver = async () => undefined;
+
+	/**
+	 * Moves each collection's `lastUpdated` up to `at`, never down. No `dbKeys`: every synced collection.
+	 * Every browser syncs; one whose caller's access changed gets a full sync, the rest a delta.
+	 */
+	async bumpLastUpdated(at: number, dbKeys?: readonly string[]): Promise<void> {
+		if (!this.database)
+			return;
+
+		const syncData = await this.getOrCreateSyncData();
+		const keys = dbKeys ?? this.dbModules.map(module => module.dbDef.dbKey);
+		await Promise.all(keys
+			.filter(key => (syncData[key]?.lastUpdated ?? 0) < at)
+			.map(key => this.setLastUpdated(key, at)));
+	}
 }
+
+/** Resolved once per smart sync for the caller. Returns, per collection, when the caller's access to it last changed. */
+export type CallerAccessChangedAtResolver = () => Promise<((dbKey: string) => number | undefined) | undefined>;
 
 const hasWrittenRows = (rows: DB_Object | DB_Object[] | null | undefined): boolean =>
 	!!rows && !(Array.isArray(rows) && rows.length === 0);

@@ -32,6 +32,8 @@ import {ModuleBE_CircleDB} from '../main/_entity/circle/ModuleBE_CircleDB.js';
 import {ModuleBE_CircleMemberDB} from '../main/_entity/circle/ModuleBE_CircleMemberDB.js';
 import type {CircleMembershipEvent, OnCircleJoining, OnCircleLeaving} from '../main/_entity/circle/circle-events.js';
 import type {OnReaderRemoving, ReaderRemovingEvent} from '../main/document-share-events.js';
+import type {AccountAccessChange, OnAccountAccessChanged} from '../main/access-change-events.js';
+import {callerAccessChangedAt, MemKey_UserAccessChangedAt} from '../main/consts.js';
 
 const TEST_MONGO_DB = 'permissions-circles-test';
 const DEFAULT_MONGO_PORT = 27019;
@@ -51,12 +53,17 @@ type ReaderRecord = ReaderRemovingEvent & { stillReaders: boolean };
 /** Records every circle and share event, with what the stored row looked like at that moment. */
 class TestListener_Class
 	extends Module
-	implements OnCircleJoining, OnCircleLeaving, OnReaderRemoving {
+	implements OnCircleJoining, OnCircleLeaving, OnReaderRemoving, OnAccountAccessChanged {
 
 	joining: CircleMembershipEvent[] = [];
 	leaving: LeavingRecord[] = [];
 	readerRemoving: ReaderRecord[] = [];
+	accessChanges: AccountAccessChange[] = [];
 	failJoining = false;
+
+	async __onAccountAccessChanged(change: AccountAccessChange) {
+		this.accessChanges.push(change);
+	}
 
 	async __onCircleJoining(event: CircleMembershipEvent) {
 		if (this.failJoining)
@@ -80,6 +87,7 @@ class TestListener_Class
 		this.joining = [];
 		this.leaving = [];
 		this.readerRemoving = [];
+		this.accessChanges = [];
 		this.failJoining = false;
 	}
 }
@@ -338,7 +346,7 @@ describe('Circles', () => {
 });
 
 describe('Reader shares', () => {
-	it('share with a circle, unshare, leave; non-writers, other service accounts and the system context are refused', async () => {
+	it('share with a circle, unshare, leave the circle; non-writers, other service accounts and the system context are refused', async () => {
 		await stormTester(StormTest_Circles, async () => {
 			await setup();
 			const owner = await newAccount('owner');
@@ -357,17 +365,19 @@ describe('Reader shares', () => {
 			expect(TestListener.readerRemoving).to.deep.equal([{dbKey: Circle_DbKey, id: rowId, groupIds: [circleGroupId(circleA)], stillReaders: true}]);
 			expect(await readCircle(member, rowId)).to.equal(undefined);
 
-			// leave: only the caller's own id is removed
-			await asUser(owner, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, personalGroupIdOf(member)));
+			// a member drops a shared row by leaving the circle; the row's readers stay as the owner set them
 			await asUser(owner, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, circleGroupId(circleA)));
+			expect((await readCircle(member, rowId))?.label).to.equal('shared-row');
 			const readersBefore: string[] = ((await ModuleBE_CircleDB.query.uniqueUnmanipulated(circleOf(rowId))) as any).__access.readers;
-			await asUser(member, () => ModuleBE_Permissions.leave(Circle_DbKey, rowId));
-			expect(TestListener.readerRemoving[1]).to.deep.equal({dbKey: Circle_DbKey, id: rowId, groupIds: [personalGroupIdOf(member)], stillReaders: true});
+			const memberRowA = (await memberRow(circleA, member))!;
+			await asUser(member, () => ModuleBE_CircleMemberDB.delete.unique(memberRowA._id));
+			expect(await readCircle(member, rowId)).to.equal(undefined);
 			const readersAfter: string[] = ((await ModuleBE_CircleDB.query.uniqueUnmanipulated(circleOf(rowId))) as any).__access.readers;
-			expect(readersAfter).to.deep.equal(readersBefore.filter(id => id !== personalGroupIdOf(member)));
-			await expectRejected(() => asUser(member, () => ModuleBE_Permissions.leave(Circle_DbKey, rowId)), 'not a reader');
+			expect(readersAfter).to.deep.equal(readersBefore);
 
 			// a reader that does not write the row cannot share it
+			await join(owner, circleA, member);
+			expect((await readCircle(member, rowId))?.label).to.equal('shared-row');
 			await expectRejected(() => asUser(member, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, personalGroupIdOf(member))), 'Write access required');
 
 			// the app's approver can refuse a target
@@ -385,5 +395,64 @@ describe('Reader shares', () => {
 			// never in the system context
 			await expectRejected(() => asBootstrap(() => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, personalGroupIdOf(member))), 'system context');
 		});
+	});
+});
+
+describe('Access change stamps', () => {
+	const stampsOf = (accountId: UniqueId) => ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(accountId));
+	const updatedOf = async (rowId: UniqueId) => ((await ModuleBE_CircleDB.query.uniqueUnmanipulated(circleOf(rowId))) as any).__updated as number;
+
+	it('sharing and unsharing a row stamps its collection for the circle; leaving the circle stamps the leaver\'s access', async () => {
+		await stormTester(StormTest_Circles, async () => {
+			await setup();
+			const owner = await newAccount('owner');
+			const member = await newAccount('member');
+			const outsider = await newAccount('outsider');
+			const circleA = await createCircle(owner, 'A');
+			const rowId = await createCircle(owner, 'shared-row');
+			await join(owner, circleA, member);
+
+			// share: the circle's people get the collection stamp, the outsider does not; the row's __updated moves
+			const updatedBeforeShare = await updatedOf(rowId);
+			TestListener.reset();
+			await asUser(owner, () => ModuleBE_Permissions.shareReader(Circle_DbKey, rowId, circleGroupId(circleA)));
+			const sharedAt = (await stampsOf(member))?.collectionAccessChangedAt?.[Circle_DbKey];
+			expect(sharedAt, 'member stamp after the share').to.be.a('number');
+			expect((await stampsOf(owner))?.collectionAccessChangedAt?.[Circle_DbKey], 'owner stamp after the share').to.equal(sharedAt);
+			expect((await stampsOf(outsider))?.collectionAccessChangedAt?.[Circle_DbKey], 'outsider stamp after the share').to.equal(undefined);
+			expect(await updatedOf(rowId), 'row __updated after the share').to.be.greaterThan(updatedBeforeShare);
+			expect(TestListener.accessChanges.map(change => ({...change, accountIds: [...change.accountIds].sort()})))
+				.to.deep.equal([{accountIds: [owner, member].sort(), dbKeys: [Circle_DbKey], at: sharedAt}]);
+
+			// unshare: the stamp moves again for the same people
+			await asUser(owner, () => ModuleBE_Permissions.unshareReader(Circle_DbKey, rowId, circleGroupId(circleA)));
+			expect((await stampsOf(member))?.collectionAccessChangedAt?.[Circle_DbKey], 'member stamp after the unshare').to.be.at.least(sharedAt!);
+			expect(TestListener.accessChanges[1]?.dbKeys, 'unshare event').to.deep.equal([Circle_DbKey]);
+
+			// leaving the circle: the leaver's access ids change, so their stamp moves; the owner's ids and stamp stay
+			const ownerBefore = (await stampsOf(owner))?.accessChangedAt;
+			const memberBefore = (await stampsOf(member))?.accessChangedAt;
+			expect(memberBefore, 'member stamp after joining').to.be.a('number');
+			TestListener.reset();
+			const memberRowA = (await memberRow(circleA, member))!;
+			await asUser(member, () => ModuleBE_CircleMemberDB.delete.unique(memberRowA._id));
+			const memberAfter = await stampsOf(member);
+			expect(memberAfter?.accessChangedAt, 'member stamp after leaving').to.be.greaterThan(memberBefore!);
+			expect(memberAfter?.collectionAccessChangedAt?.[Circle_DbKey], 'collection stamp kept by the recompute').to.be.a('number');
+			expect((await stampsOf(owner))?.accessChangedAt, 'owner stamp after the member left').to.equal(ownerBefore);
+			expect(TestListener.accessChanges.flatMap(change => change.accountIds), 'leave event').to.deep.equal([member]);
+			expect(TestListener.accessChanges[0]?.dbKeys, 'leave event names no collection').to.equal(undefined);
+		});
+	});
+
+	it('a request reads the later of its caller\'s two stamps for a collection', async () => {
+		await new MemStorage().init(async () => {
+			expect(callerAccessChangedAt('mcp-clients'), 'no stamps loaded').to.equal(undefined);
+			MemKey_UserAccessChangedAt.set({all: 900, collections: {'mcp-clients': 1000}});
+			expect(callerAccessChangedAt('mcp-clients')).to.equal(1000);
+			expect(callerAccessChangedAt('tasks')).to.equal(900);
+			MemKey_UserAccessChangedAt.set({});
+			expect(callerAccessChangedAt('tasks')).to.equal(undefined);
+		}, null);
 	});
 });

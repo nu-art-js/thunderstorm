@@ -61,10 +61,6 @@ export class ModuleFE_Circle_Class
 	@ApiCaller(ApiDef_DocumentShare.unshareReader)
 	async unshareReader(_body: API_DocumentShare['unshareReader']['Body']): Promise<void> {
 	}
-
-	@ApiCaller(ApiDef_DocumentShare.leave)
-	async leaveShare(_body: API_DocumentShare['leave']['Body']): Promise<void> {
-	}
 }
 
 export const ModuleFE_Circle = new ModuleFE_Circle_Class();

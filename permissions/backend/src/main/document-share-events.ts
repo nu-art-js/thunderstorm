@@ -6,7 +6,7 @@ export type ReaderRemovingEvent = {
 	groupIds: UniqueId[];
 };
 
-/** Before reader ids are pulled from a row (unshare, leave). A throwing listener stops the removal. */
+/** Before reader ids are pulled from a row (unshare). A throwing listener stops the removal. */
 export interface OnReaderRemoving {
 	__onReaderRemoving(event: ReaderRemovingEvent): Promise<void>;
 }
