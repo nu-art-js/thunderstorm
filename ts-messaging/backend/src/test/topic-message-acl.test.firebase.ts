@@ -5,12 +5,15 @@
  */
 
 import {expect} from 'chai';
-import {generateHex} from '@nu-art/ts-common';
+import {generateHex, type UniqueId} from '@nu-art/ts-common';
 import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
 import {stormTester} from '@nu-art/storm-testalot';
-import {deriveEntityGroupId, ModuleBE_AccessGroupDB, ModuleBE_Permissions} from '@nu-art/permissions-backend';
-import {topicWriteScopeId} from '@nu-art/ts-messaging-shared';
+import {deriveEntityGroupId, ModuleBE_AccessGroupDB, ModuleBE_Permissions, ModuleBE_UserPermissionsDB, withDocumentAccessBypass} from '@nu-art/permissions-backend';
+import type {DatabaseDef_AccessGroup, DatabaseDef_UserPermissions, DocumentAccessInner} from '@nu-art/permissions-shared';
+import {stringToUniqueId} from '@nu-art/db-api-shared';
+import type {DB_Account} from '@nu-art/user-account-shared';
 import {ModuleBE_MessageDB} from '../main/ModuleBE_MessageDB.js';
+import {ModuleBE_MessagingAccess} from '../main/messaging-access-wiring.js';
 import {ModuleBE_TopicDB} from '../main/ModuleBE_TopicDB.js';
 import {
 	asAccount,
@@ -23,6 +26,46 @@ import {
 
 ModuleBE_BaseDB.setMongoDbName(TEST_MONGO_DB);
 
+async function createPlainGroup(label: string): Promise<DatabaseDef_AccessGroup['id']> {
+	const groupId = generateHex(32) as DatabaseDef_AccessGroup['id'];
+	await ModuleBE_Permissions.runAsSystemContext([], () => ModuleBE_AccessGroupDB.create.item({
+		_id: groupId,
+		type: 'entity',
+		key: `${label}-${groupId}`,
+		label,
+		members: [],
+		scopeEntries: [],
+	}));
+	return groupId;
+}
+
+async function addAccountToGroup(accountId: string, groupId: DatabaseDef_AccessGroup['id']): Promise<void> {
+	const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(accountId);
+	await ModuleBE_Permissions.runAsSystemContext([], async () => {
+		const group = await ModuleBE_AccessGroupDB.query.uniqueAssert(groupId);
+		if (group.members.includes(personalGroupId))
+			return;
+
+		group.members.push(personalGroupId);
+		await ModuleBE_AccessGroupDB.set.item(group);
+	});
+	await ModuleBE_Permissions.recomputePermissionsForUsers([accountId]);
+}
+
+async function permissionsUpdatedAt(account: DB_Account): Promise<number | undefined> {
+	const id = stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(account._id);
+	return (await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(id))?.__updated;
+}
+
+async function topicGroupCount(topicId: UniqueId): Promise<number> {
+	const ids = (['readers', 'writers', 'creators', 'deleters', 'owners'] as const).map(key => deriveEntityGroupId(topicId, key));
+	let count = 0;
+	for (const id of ids)
+		if (await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(id))
+			count++;
+	return count;
+}
+
 describe('ts-messaging per-topic ACL', () => {
 	it('topic creator can create a Message on that Topic', async () => {
 		await stormTester(StormTest_MessagingAcl, async () => {
@@ -32,7 +75,8 @@ describe('ts-messaging per-topic ACL', () => {
 				const writers = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(
 					deriveEntityGroupId(topic._id, 'writers'),
 				);
-				expect(writers?.scopeEntries).to.include(topicWriteScopeId(topic._id));
+				expect(writers?.scopeEntries ?? []).to.deep.equal([]);
+				expect(writers?.members).to.include(stringToUniqueId(creator._id));
 				await asAccount(creator, async () => {
 					const message = await ModuleBE_MessageDB.create.item({
 						topicId: topic._id,
@@ -45,23 +89,85 @@ describe('ts-messaging per-topic ACL', () => {
 		});
 	});
 
-	it('topic writer without the topic write scope cannot create a Message', async () => {
+	it('a topic with an empty writers list rejects every post', async () => {
 		await stormTester(StormTest_MessagingAcl, async () => {
 			const [creator] = await provisionAccounts(`creator-${generateHex(8)}@test.local`);
 			const topic = await asAccount(creator, () => createTopicForTest());
-			const scopeId = topicWriteScopeId(topic._id);
+			const stored = await ModuleBE_TopicDB.query.uniqueUnmanipulated(topic._id);
+			const access = (stored as {__access?: {readers?: string[]; writers?: string[]; creators?: string[]; deleters?: string[]; owners?: string[]}}).__access;
+
+			await withDocumentAccessBypass(() => ModuleBE_TopicDB.set.item({
+				...stored,
+				__access: {
+					readers: [...(access?.readers ?? [])],
+					writers: [],
+					creators: [...(access?.creators ?? [])],
+					deleters: [...(access?.deleters ?? [])],
+					owners: [...(access?.owners ?? [])],
+				},
+			} as Parameters<typeof ModuleBE_TopicDB.set.item>[0]));
+
+			await asAccount(creator, () => expectForbidden(() => ModuleBE_MessageDB.create.item({
+				topicId: topic._id,
+				text: 'writers empty',
+			})));
+		});
+	});
+
+	it('creator removed from the topic writers group cannot create a Message', async () => {
+		await stormTester(StormTest_MessagingAcl, async () => {
+			const [creator] = await provisionAccounts(`creator-${generateHex(8)}@test.local`);
+			const topic = await asAccount(creator, () => createTopicForTest());
+			const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(creator._id);
 
 			await ModuleBE_Permissions.runAsSystemContext([], async () => {
 				const group = await ModuleBE_AccessGroupDB.query.uniqueAssert(deriveEntityGroupId(topic._id, 'writers'));
-				group.scopeEntries = (group.scopeEntries ?? []).filter(id => id !== scopeId);
+				group.members = group.members.filter(id => id !== personalGroupId);
 				await ModuleBE_AccessGroupDB.set.item(group);
 			});
 			await ModuleBE_Permissions.recomputePermissionsForUsers([creator._id]);
 
 			await asAccount(creator, () => expectForbidden(() => ModuleBE_MessageDB.create.item({
 				topicId: topic._id,
-				text: 'scope removed',
+				text: 'writer removed',
 			})));
+		});
+	});
+
+	it('anchored topic takes the anchor access, mints no groups, and writes no permissions', async () => {
+		await stormTester(StormTest_MessagingAcl, async () => {
+			const [writer, reader, stranger] = await provisionAccounts(
+				`writer-${generateHex(8)}@test.local`,
+				`reader-${generateHex(8)}@test.local`,
+				`stranger-${generateHex(8)}@test.local`,
+			);
+			const readerGroupId = await createPlainGroup('anchor-readers');
+			const writerGroupId = await createPlainGroup('anchor-writers');
+			await addAccountToGroup(reader._id, readerGroupId);
+			await addAccountToGroup(writer._id, writerGroupId);
+			const dbKey = `anchored-${generateHex(8)}`;
+			const access: DocumentAccessInner = {
+				readers: [readerGroupId, writerGroupId],
+				writers: [writerGroupId],
+				creators: [writerGroupId],
+				deleters: [writerGroupId],
+				owners: [writerGroupId],
+			};
+			ModuleBE_MessagingAccess.registerTopicAccess(dbKey, async () => ({__access: {...access, creators: []}}));
+
+			const before = await permissionsUpdatedAt(writer);
+			const topic = await asAccount(writer, () => ModuleBE_TopicDB.create.item({anchor: {dbKey, id: generateHex(32)}}));
+			const stored = await ModuleBE_TopicDB.query.uniqueUnmanipulated(topic._id) as {__access?: DocumentAccessInner} | undefined;
+			expect(stored?.__access?.writers).to.deep.equal([writerGroupId]);
+			expect(stored?.__access?.creators).to.deep.equal([]);
+			expect(await topicGroupCount(topic._id)).to.equal(0);
+
+			const message = await asAccount(writer, () => ModuleBE_MessageDB.create.item({topicId: topic._id, text: 'from the writer group'}));
+			expect(message.topicId).to.equal(topic._id);
+			expect(await permissionsUpdatedAt(writer)).to.equal(before);
+
+			await asAccount(reader, () => expectForbidden(() => ModuleBE_MessageDB.create.item({topicId: topic._id, text: 'reader cannot post'})));
+			await asAccount(stranger, () => expectForbidden(() => ModuleBE_MessageDB.create.item({topicId: topic._id, text: 'stranger cannot post'})));
 		});
 	});
 
