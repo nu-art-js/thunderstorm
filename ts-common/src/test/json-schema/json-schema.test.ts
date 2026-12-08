@@ -7,6 +7,7 @@
 import {runSingleTestCase, TestModel} from '@nu-art/testalot';
 import {
 	schemaAsType,
+	typeAsSchema,
 	validateJsonSchema,
 	validateJsonSchemaInstance,
 	validateObjectJsonSchema,
@@ -131,5 +132,59 @@ describe('JSON schema', () => {
 			'  id: string; // Node id, pattern ^[0-9a-f]{32}$',
 			'};',
 		].join('\n'),
+	}));
+});
+
+type TypeInput = {source?: string; schema?: Record<string, unknown>; name?: string};
+type TypeCase = TestModel<TypeInput, unknown>;
+
+const runTypeCase = (testCase: TypeCase) => () => runSingleTestCase(async (input: TypeInput): Promise<unknown> => {
+	if (input.source !== undefined)
+		return typeAsSchema(input.source);
+	return typeAsSchema(schemaAsType(input.name, input.schema as Record<string, unknown>));
+}, testCase);
+
+const itemSchema = {
+	type: 'object',
+	description: 'One item',
+	properties: {
+		status: {
+			type: 'string',
+			enum: ['open', 'closed'],
+			description: 'Whether this item is still being worked',
+		},
+		count: {type: 'integer', description: 'How many'},
+		id: {type: 'string', description: 'Node id', pattern: '^[0-9a-f]{32}$', minLength: 32, maxLength: 32},
+		note: {type: 'string', description: 'Optional note'},
+		kids: {
+			type: 'array',
+			description: 'The kids',
+			items: {
+				type: 'object',
+				properties: {name: {type: 'string', description: 'Name'}},
+				required: ['name'],
+			},
+		},
+		tags: {type: 'array', items: {type: 'string'}},
+		extra: {type: 'object', additionalProperties: true, properties: {}},
+	},
+	required: ['status', 'count', 'id', 'kids', 'tags', 'extra'],
+	additionalProperties: true,
+};
+
+describe('TypeScript schema notation', () => {
+	it('reads the type text schemaAsType prints', runTypeCase({
+		input: {name: 'Item', schema: itemSchema},
+		result: itemSchema,
+	}));
+
+	it('reads a scalar type', runTypeCase({
+		input: {source: 'type Name = string;'},
+		result: {type: 'string'},
+	}));
+
+	it('rejects a type that is not the notation', runTypeCase({
+		input: {source: '{ type: "object" }'},
+		error: {expected: /expected a name/},
 	}));
 });
