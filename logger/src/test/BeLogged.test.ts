@@ -5,14 +5,42 @@
  */
 
 import {runSingleTestCase, TestModel} from '@nu-art/testalot';
-import {BeLogged, LogClient_MemBuffer, Logger, LogLevel} from '../main/index.js';
+import {BeLogged, LogClient, LogClient_MemBuffer, Logger, LogLevel, LogParam} from '../main/index.js';
 import {createTestBuffer, getBufferContent} from './helpers.js';
 import {expect} from 'chai';
 
 // Global cleanup to ensure all clients are removed after all tests
 after(() => {
+	BeLogged.releaseConsole();
 	BeLogged.removeAllClients();
 });
+
+class DisplayClient extends LogClient {
+	public readonly lines: string[] = [];
+
+	public override writesToConsole(): boolean {
+		return true;
+	}
+
+	protected override logMessage(_level: LogLevel, _bold: boolean, _prefix: string, toLog: LogParam[]): void {
+		this.lines.push(toLog.map(item => String(item)).join(' '));
+	}
+}
+
+class EchoClient extends LogClient {
+	public calls = 0;
+
+	protected override logMessage(_level: LogLevel, _bold: boolean, _prefix: string, _toLog: LogParam[]): void {
+		this.calls++;
+		console.log('echo');
+	}
+}
+
+class ThrowingClient extends LogClient {
+	protected override logMessage(_level: LogLevel, _bold: boolean, _prefix: string, _toLog: LogParam[]): void {
+		throw new Error('boom');
+	}
+}
 
 type Input_AddClient = { clientCount: number };
 type Result_AddClient = { added: boolean };
@@ -200,6 +228,151 @@ describe('BeLogged - removeConsole alias', () => {
 		BeLogged.addClient(client);
 		BeLogged.removeConsole(client);
 		// Should not throw and client should be removed
+	});
+});
+
+describe('BeLogged - captureConsole', () => {
+	afterEach(() => {
+		BeLogged.releaseConsole();
+		BeLogged.removeAllClients();
+	});
+
+	it('should record each console method in a memory client', () => {
+		const buffer = createTestBuffer('capture').disableColors();
+		BeLogged.addClient(buffer);
+		BeLogged.captureConsole();
+
+		console.log('verbose-line');
+		console.debug('debug-line');
+		console.info('info-line');
+		console.warn('warn-line');
+		console.error('error-line');
+		console.trace('trace-line');
+
+		const content = getBufferContent(buffer);
+		expect(content).to.include('verbose-line');
+		expect(content).to.include('-V-');
+		expect(content).to.include('console');
+		expect(content).to.include('debug-line');
+		expect(content).to.include('-D-');
+		expect(content).to.include('info-line');
+		expect(content).to.include('-I-');
+		expect(content).to.include('warn-line');
+		expect(content).to.include('-W-');
+		expect(content).to.include('error-line');
+		expect(content).to.include('-E-');
+		const traceLine = content.split('\n').find(line => line.includes('trace-line'));
+		expect(traceLine).to.include('-D-');
+		expect(traceLine).to.not.include('-E-');
+	});
+
+	it('should print a raw console line once and skip display clients', () => {
+		const seen: unknown[][] = [];
+		const originalLog = console.log;
+		console.log = (...args: unknown[]) => {
+			seen.push(args);
+			originalLog(...args);
+		};
+
+		try {
+			const display = new DisplayClient();
+			const buffer = createTestBuffer('capture').disableColors();
+			BeLogged.addClient(display);
+			BeLogged.addClient(buffer);
+			BeLogged.captureConsole();
+
+			// @ts-ignore - writer is the saved method, not the swap
+			expect(display['consoleWriter'].log).to.not.equal(console.log);
+
+			console.log('raw-line');
+
+			expect(seen.filter(args => args[0] === 'raw-line')).to.have.length(1);
+			expect(display.lines.some(line => line.includes('raw-line'))).to.equal(false);
+			expect(getBufferContent(buffer)).to.include('raw-line');
+		} finally {
+			BeLogged.releaseConsole();
+			console.log = originalLog;
+		}
+	});
+
+	it('should still deliver logger lines to display clients', () => {
+		const display = new DisplayClient();
+		BeLogged.addClient(display);
+		BeLogged.captureConsole();
+
+		new Logger('TestLogger').logInfo('logger-line');
+
+		expect(display.lines.some(line => line.includes('logger-line'))).to.equal(true);
+	});
+
+	it('should keep a shared object that is not a cycle', () => {
+		const buffer = createTestBuffer('capture').disableColors();
+		BeLogged.addClient(buffer);
+		BeLogged.captureConsole();
+
+		const shared = {n: 1};
+		console.log('shared-marker', {a: shared, b: shared});
+
+		const content = getBufferContent(buffer);
+		expect(content).to.include('shared-marker');
+		expect(content).to.not.include('[Circular]');
+		expect(content.match(/"n": 1/g)?.length).to.equal(2);
+	});
+
+	it('should keep recording after one client throws', () => {
+		const throwing = new ThrowingClient();
+		const buffer = createTestBuffer('capture').disableColors();
+		BeLogged.addClient(throwing);
+		BeLogged.addClient(buffer);
+		BeLogged.captureConsole();
+
+		expect(() => console.log('after-throw')).not.to.throw();
+		expect(getBufferContent(buffer)).to.include('after-throw');
+	});
+
+	it('should record a circular object without throwing', () => {
+		const buffer = createTestBuffer('capture').disableColors();
+		BeLogged.addClient(buffer);
+		BeLogged.captureConsole();
+
+		const circular: {self?: object} = {};
+		circular.self = circular;
+
+		expect(() => console.log('circular-marker', circular)).not.to.throw();
+		const content = getBufferContent(buffer);
+		expect(content).to.include('circular-marker');
+		expect(content).to.include('[Circular]');
+	});
+
+	it('should not re-enter when a client calls console.log', () => {
+		const echoing = new EchoClient();
+		const buffer = createTestBuffer('capture').disableColors();
+		BeLogged.addClient(echoing);
+		BeLogged.addClient(buffer);
+		BeLogged.captureConsole();
+
+		console.log('once');
+
+		expect(echoing.calls).to.equal(1);
+		expect(getBufferContent(buffer)).to.include('once');
+		expect(getBufferContent(buffer)).to.not.include('echo');
+	});
+
+	it('should point clients added after capture at the saved console', () => {
+		const originalLog = console.log;
+		BeLogged.captureConsole();
+		const display = new DisplayClient();
+		BeLogged.addClient(display);
+
+		try {
+			// @ts-ignore - assert the writer is the saved method, not the swap
+			expect(display['consoleWriter'].log).to.not.equal(console.log);
+			new Logger('TestLogger').logInfo('after-capture');
+			expect(display.lines.some(line => line.includes('after-capture'))).to.equal(true);
+		} finally {
+			BeLogged.releaseConsole();
+			console.log = originalLog;
+		}
 	});
 });
 

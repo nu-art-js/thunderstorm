@@ -9,7 +9,7 @@ import {
 	LogParam
 } from './types.js';
 import {LogClient} from './LogClient.js';
-import {_logger_logException} from './utils.js';
+import {_logger_logException, _logger_logObject} from './utils.js';
 
 /**
  * Log client that outputs to console with special handling for different value types.
@@ -25,6 +25,10 @@ class LogClient_Function_class
 	constructor() {
 		super();
 		this.setComposer((tag, level) => `${level} ${tag}: `);
+	}
+
+	public override writesToConsole(): boolean {
+		return true;
 	}
 
 	/**
@@ -46,7 +50,7 @@ class LogClient_Function_class
 			if (logParam)
 				// @ts-ignore
 				if (logParam.stack) {
-					console.log(`${prefix}${_logger_logException(logParam as Error)}`);
+					this.writeToConsole('log', `${prefix}${_logger_logException(logParam as Error)}`);
 					continue;
 				}
 
@@ -55,17 +59,17 @@ class LogClient_Function_class
 				case 'function':
 				case 'symbol':
 				case 'bigint':
-					console.log(`${prefix}${typeof logParam}`);
+					this.writeToConsole('log', `${prefix}${typeof logParam}`);
 					continue;
 
 				case 'boolean':
 				case 'number':
 				case 'string':
-					console.log(`${prefix}${logParam}`);
+					this.writeToConsole('log', `${prefix}${logParam}`);
 					continue;
 
 				case 'object':
-					console.log(`${prefix}${JSON.stringify(logParam)}`);
+					this.writeToConsole('log', `${prefix}${_logger_logObject(logParam)}`);
 					continue;
 			}
 		}

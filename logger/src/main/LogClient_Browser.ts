@@ -70,6 +70,10 @@ class LogClient_Browser_class
 		}
 	}
 
+	public override writesToConsole(): boolean {
+		return true;
+	}
+
 	/**
 	 * Outputs a log message to the browser console with CSS styling.
 	 *
@@ -85,14 +89,14 @@ class LogClient_Browser_class
 	protected logMessage(level: LogLevel, bold: boolean, prefix: string, toLog: LogParam[]): void {
 		for (const param of toLog) {
 			if (typeof param === 'string') {
-				console.log(`%c${prefix}${param}`, this.getColor(level, bold));
+				this.writeToConsole('log', `%c${prefix}${param}`, this.getColor(level, bold));
 				continue;
 			}
 			if (typeof param === 'object') {
-				console.log(`%c${prefix}`, this.getColor(level, bold), param);
+				this.writeToConsole('log', `%c${prefix}`, this.getColor(level, bold), param);
 				continue;
 			}
-			console.log(`%c${prefix}`, this.getColor(level, bold), param);
+			this.writeToConsole('log', `%c${prefix}`, this.getColor(level, bold), param);
 		}
 	}
 }
