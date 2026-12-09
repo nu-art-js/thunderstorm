@@ -82,6 +82,11 @@ export class ModuleBE_OAuthServer_Class
 		this.sessionRefreshRejected = handler;
 	}
 
+	/** The `expires_in` a client is told, in milliseconds. A connection session turns inactive after this. */
+	accessTokenTtlMs(): number {
+		return this.config.accessTokenTtlMs;
+	}
+
 	setUserResolver(resolver: OAuthUserResolver): this {
 		this.userResolver = resolver;
 		this.logInfo('OAuth userResolver registered');
@@ -445,7 +450,9 @@ export class ModuleBE_OAuthServer_Class
 		const tokenHash = createHash('sha256').update(body.token).digest('hex');
 		const tokenRecord = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1}))[0];
 		if (tokenRecord) {
-			await ModuleBE_OAuthTokenDB.set.item({...tokenRecord, revoked: true});
+			const revoked = {...tokenRecord, revoked: true};
+			await ModuleBE_OAuthTokenDB.set.item(revoked);
+			await this.sessionRefreshRejected?.(revoked);
 			this.logInfo(`Token revoked for client ${tokenRecord.clientId}`);
 		}
 
