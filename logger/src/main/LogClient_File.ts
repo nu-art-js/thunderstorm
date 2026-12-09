@@ -75,7 +75,7 @@ export class LogClient_File
 	 */
 	protected rotateBuffer(fromIndex: number, toIndex: number): void {
 		if (fs.existsSync(this.getFileName(fromIndex))) {
-			console.log(`rotating ${fromIndex} => ${toIndex}`);
+			this.writeToConsole('log', `rotating ${fromIndex} => ${toIndex}`);
 			fs.renameSync(this.getFileName(fromIndex), this.getFileName(toIndex));
 		}
 	}

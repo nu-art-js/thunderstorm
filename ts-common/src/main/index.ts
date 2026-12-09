@@ -62,6 +62,7 @@ export * from './validator/type-validators.js';
 export * from './json-schema/json-schema.js';
 export * from './json-schema/validate-json-schema.js';
 export * from './json-schema/schema-as-type.js';
+export * from './json-schema/type-as-schema.js';
 
 export * from './consts/consts.js';
 
