@@ -47,12 +47,22 @@ export type FunctionResourceConfig = {
 	maxInstances?: number; // Maximum number of instances (default: 100)
 };
 
+export type FunctionVpcEgress = 'all-traffic' | 'private-ranges-only';
+
+/** Direct VPC egress for the Cloud Run revision. Absent means the revision has no VPC interface. */
+export type FunctionVpcConfig = {
+	network: string;
+	subnet: string;
+	egress?: FunctionVpcEgress;
+};
+
 export type FunctionConfig = {
 	name: string;          // Function name (must match exported function name)
 	trigger: FunctionTriggerType; // Trigger type: 'http', 'schedule', or 'eventarc'
 	schedule?: string;    // Schedule expression (required for 'schedule' trigger, e.g., 'every 24 hours', '0 2 * * *')
 	serviceAccountName?: string; // Optional: Service account email (if omitted, uses default Cloud Run service account)
 	resources?: FunctionResourceConfig; // Per-function resource configuration
+	vpc?: FunctionVpcConfig;
 };
 
 export type MongoEmulatorConfig = {
@@ -761,6 +771,21 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 		this.logInfo(`Functions deployed: `, this.functions);
 	}
 
+	private vpcAnnotationsYaml(vpc?: FunctionVpcConfig): string {
+		if (!vpc)
+			return '';
+
+		const egress = vpc.egress ?? 'private-ranges-only';
+		if (egress !== 'all-traffic' && egress !== 'private-ranges-only')
+			throw new ImplementationMissingException(`vpc.egress must be all-traffic or private-ranges-only`);
+
+		const interfaces = JSON.stringify([{network: vpc.network, subnetwork: vpc.subnet}]);
+		return [
+			`        run.googleapis.com/network-interfaces: '${interfaces}'`,
+			`        run.googleapis.com/vpc-access-egress: ${egress}`,
+		].join('\n');
+	}
+
 	private async deployOneFunction(functionConfig: FunctionConfig, imageReference: string, region: string, runtimeProjectId: string) {
 		const functionName = functionConfig.name;
 		const trigger = functionConfig.trigger;
@@ -832,6 +857,7 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 			ENV_VARS: envVarsYaml,
 			SERVICE_ACCOUNT: serviceAccountYaml,
 			INVOKER_IAM_DISABLED: invokerIamDisabled(trigger),
+			VPC_ANNOTATIONS: this.vpcAnnotationsYaml(functionConfig.vpc),
 		};
 
 		const serviceYamlFile = resolve(deployDir, 'service.yaml');
@@ -929,6 +955,7 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 			ENV_VARS: envVarsYaml,
 			SERVICE_ACCOUNT: serviceAccountYaml,
 			INVOKER_IAM_DISABLED: invokerIamDisabled(functionConfig.trigger),
+			VPC_ANNOTATIONS: this.vpcAnnotationsYaml(functionConfig.vpc),
 		};
 
 		const serviceYamlFile = resolve(deployDir, 'service.yaml');

@@ -17,6 +17,7 @@ spec:
         autoscaling.knative.dev/maxScale: '{{MAX_INSTANCES}}'
         autoscaling.knative.dev/minScale: '{{MIN_INSTANCES}}'
         run.googleapis.com/startup-cpu-boost: 'true'
+{{VPC_ANNOTATIONS}}
     spec:
       containerConcurrency: {{CONCURRENCY}}
       timeoutSeconds: {{TIMEOUT}}
