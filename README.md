@@ -15,12 +15,10 @@ Right after you've cloned the repo you will see:
 
 * **ts-common** - Typescript infra that should have been a part of Typescript release but isn't.
 * **thunderstorm** - The Typescript & React Frontend along side a Typescript & Express Backend framework with core components you can use.
-* **bug-report** - A bug report infra that you can attach to your web app
 * **db-api-generator** - A generic db to api middleware
 * **firebase** - A full blown api to most of Firebase tools
 * **live-docs** - A neat tool to manage application tooltips
 * **permissions** - A permissions management system for restricting users
-* **push-pub-sub** - A generic push pub sub for your web app
 * **storm** - A bunch of tools..
 * **user-account** - A user password or SAML auth infra
 
