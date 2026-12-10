@@ -1,10 +1,18 @@
 # @nu-art/consent-shared
 
-Framework-free consent state: category definitions, the stored choice, and `ConsentStore` with a per-category subscribe API.
+## Purpose
+consent keeps the visitor's consent choice per category, lets code subscribe to changes, and ships a cookie banner. This package is the framework-free part: the category definitions, `ConsentStore` and the read-only `ConsentSource` interface that consent-aware libraries depend on.
 
-- `DefaultConsentCategories`: necessary (required, always granted), functional, analytics, marketing. Apps add their own (`{key: 'video-embeds'}`).
-- `ConsentStore`: `isGranted`, `hasDecided`, `acceptAll`, `rejectAll`, `decide(granted)`, `withdraw`, `subscribe(category, listener) => unsubscribe`, `onChange`.
-  - Nothing optional is granted before an explicit decision.
-  - The stored choice is dropped (asked again) on a policy-version bump, after `maxAgeMs`, or when corrupt or future-dated.
-  - A category added later starts as not granted.
-- `ConsentSource`: the read-only interface (`isGranted`, `subscribe`) that consent-aware libraries depend on, so they never import a consent implementation.
+## Install
+Add the package as a dependency in your `__package.json`:
+
+```json
+{
+  "dependencies": {
+    "@nu-art/consent-shared": "?"
+  }
+}
+```
+
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get ecfe4686319f7e7df4c85d44ab141747`.

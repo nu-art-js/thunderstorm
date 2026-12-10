@@ -1,13 +1,18 @@
 # @nu-art/ide-workspace-frontend
 
-IDE workspace shell UI and module. Composes dockable/floating tool panels and hosts work-hub in the editor region.
+## Purpose
+ide-workspace is meant to be a reusable IDE-style shell with dockable tool panels and a central editor area. This package holds the panel registry module, `PanelItem` and the shell component.
 
-See [ide-workspace README](../README.md) for the full spec.
+## Install
+Add the package as a dependency in your `__package.json`:
 
-## Exports
+```json
+{
+  "dependencies": {
+    "@nu-art/ide-workspace-frontend": "?"
+  }
+}
+```
 
-| Path | Symbol |
-|------|--------|
-| `@nu-art/ide-workspace-frontend/core` | `PanelItem` |
-| `@nu-art/ide-workspace-frontend/modules` | `ModuleFE_IdeWorkspace` |
-| `@nu-art/ide-workspace-frontend/ui` | `Component_IdeWorkspace` |
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get 9df25d6e6cf978fba5e078484da6a021`.

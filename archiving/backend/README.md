@@ -1,23 +1,18 @@
 # @nu-art/archiving-backend
 
-Backend module for document archiving and TTL: archives document state to `_archived` sub-collections, exposes HTTP APIs for hard-delete and document history. Uses `@nu-art/firebase-backend` (Firestore listener) and `@nu-art/db-api-backend` (BaseDB).
+## Purpose
+archiving keeps prior versions of documents of registered collections and serves hard delete and document history. This package is the backend: `ModuleBE_Archiving`, which archives on write and serves the three archiving routes.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/archiving-shared` — API defs and request types
-- `@nu-art/ts-common`, `@nu-art/firebase-backend`, `@nu-art/firebase-shared`, `@nu-art/db-api-backend`, `@nu-art/http-server`
+```json
+{
+  "dependencies": {
+    "@nu-art/archiving-backend": "?"
+  }
+}
+```
 
-## Module discovery
-
-The replica does **not** use Storm runtime. Register DB modules explicitly:
-
-- **Constructor:** pass an optional initial map: `new ModuleBE_ArchiveModule_Class({ moduleMapper: { [collectionPath]: dbModule } })`.
-- **Or** use the singleton and call `ModuleBE_Archiving.registerModule(collectionPath, dbModule)` for each `ModuleBE_BaseDB` you want to support for archiving.
-
-Routes are registered via `@ApiHandler` with `HttpServer.getDefault()`.
-
-## Exports
-
-- `Const_ArchivedCollectionPath`, `ModuleBE_ArchiveModule_Class`, `ModuleBE_Archiving`
-
-No `@nu-art/thunderstorm-*` dependency.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get e0d0e33b4f62b6b26aa0658aeb2b9482`.

@@ -1,13 +1,18 @@
 # @nu-art/ts-email-resend-backend
 
-Resend adapter for `@nu-art/ts-email-backend`. `ResendAdapter` implements `EmailAdapter` and registers itself with `ModuleBE_Email` on init. `ModuleBE_ResendApi` is the external-API module (own `HttpClient`, vendor `ApiDef`, bearer key from Secret Manager).
+## Purpose
+ts-email provides pluggable transactional email sending through an adapter pattern. This package is the Resend adapter: it implements the ts-email adapter contract and registers itself with the email module.
 
-## Setup
+## Install
+Add the package as a dependency in your `__package.json`:
 
-1. Use `ModulePackBE_EmailResend` instead of `ModulePackBE_Email` (which registers SendGrid). The last adapter to register wins.
-2. Secret Manager: the Resend API key as a JSON string, default name `resend-api-key` (read through `SecretKey`).
-3. Optional RTDB `_config/<plane>/ModuleBE_ResendApi`: `{"apiKeySecretName": "resend-api-key"}`.
+```json
+{
+  "dependencies": {
+    "@nu-art/ts-email-resend-backend": "?"
+  }
+}
+```
 
-Send with `ModuleBE_Email.send(email)` as usual. A refusal or transport error returns `{success: false, error}` with the HTTP status and Resend's message, never the key or recipients. A missing key throws.
-
-Templates and copy stay in the app.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get c8cc1870502d3389cde01c06aa40b177`.

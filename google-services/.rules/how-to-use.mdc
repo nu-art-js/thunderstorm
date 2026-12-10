@@ -1,50 +1,10 @@
 ---
-description: How to use the google-services secret manager — SecretKey, secret-backed DB entities, lifecycle pattern
+description: How to use the google-services secret manager (SecretKey, GeneratedSecret, secret-backed entities), pointer to its knowledge
 alwaysApply: false
 ---
 
 # How to use secrets (google-services)
 
-The `@nu-art/google-services` backend package provides `ModuleBE_SecretManager`, `SecretKey`, and `GeneratedSecret`.
+The google-services backend package provides `ModuleBE_SecretManager`, `SecretKey` and `GeneratedSecret`. The how-to and the rules live in knowledge, not here.
 
-A secret that is only a random value is a `GeneratedSecret`. The first `get()` creates it when it is missing and caches the value. Declare it at the use site; do not generate it from module `init`. Externally provided secrets (API keys) stay on `SecretKey` and fail when missing.
-
-The runtime service account needs `secretmanager.versions.access` (role `roles/secretmanager.secretAccessor`), plus `secretmanager.secrets.create` and `secretmanager.versions.add` on the project. `roles/secretmanager.editor` includes create and add but not `versions.access`, and it also includes delete. A 403 is not a missing secret.
-
----
-
-## Secret-backed DB entities
-
-When a DB entity owns a secret (or any external resource) via a stored reference, the **entire lifecycle** must be wired at implementation time. A partial implementation (e.g. create without delete) leaves orphaned secrets in Secret Manager.
-
-The pattern has four mandatory parts:
-
-### 1. The raw value is never persisted in the DB
-
-The request type carries an optional `rawSecret?: string` field — the DB type stores only a `secretId: string` reference. The raw value is transient: present in the API request body, consumed by the handler, never written to the collection.
-
-### 2. A custom upsert endpoint handles secret creation
-
-Standard CRUD `upsert` cannot manage secrets — a dedicated `@ApiHandler` receives the raw value, creates/updates the secret in Secret Manager via `SecretKey.set()`, and persists only the `secretId` reference in the DB entity:
-
-- **On create:** generate a unique secret name and store.
-- **On update with raw value:** overwrite the existing secret.
-- **On update without raw value:** keep the existing `secretId` unchanged (the user didn't change the secret).
-
-### 3. A pre-delete interceptor destroys the secret
-
-Register via `registerPreDeleteInterceptor` on the DB module. When entities are deleted, look up each item's `secretId` and call `SecretKey.delete()`. Also invalidate any in-memory caches (e.g. key pools, resolved tokens) that reference the deleted resource.
-
-### 4. The frontend never sees the raw value
-
-The UI sends the raw value only on create (required) and optionally on edit. The DB entity type that syncs to the frontend contains only the `secretId` — never the actual secret. UI shows a masked placeholder and only sends a new value when the user explicitly provides one.
-
----
-
-## Checklist for secret-backed entities
-
-- [ ] Request type has `rawSecret?: string`; DB type has `secretId: string`
-- [ ] Custom upsert endpoint creates/updates the secret via `SecretKey.set()`
-- [ ] Pre-delete interceptor destroys the secret via `SecretKey.delete()`
-- [ ] Frontend never receives or displays the raw secret value
-- [ ] In-memory caches are invalidated on delete
+Use knowledge.get via the Beamz MCP with id 7467454b760275d2d4f1153541d75873 (how to wire and use it) and f8397c2a287f7d989721a10cba30736e (its rules).

@@ -1,19 +1,18 @@
 # @nu-art/rate-limit-backend
 
-Backend rate limiting for Thunderstorm: per (policy, subject) sliding-window counters in the Realtime Database (this module's state, `/state/RateLimit/buckets/<bucketId>`), updated in RTDB transactions, with an http API middleware that answers 429.
+## Purpose
+rate-limit provides sliding-window rate limiting per (policy, subject), shared by every backend instance through the Realtime Database. This package is the backend: `ModuleBE_RateLimit` (`consume`, `hit`, `middleware`, `purgeExpired`) and `ModulePackBE_RateLimit`.
 
-## Exports
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `ModuleBE_RateLimit`: `consume(policy, subject)`, `hit(policy, subject)`, `middleware(policy, resolveSubject)`, `purgeExpired()`, `resolvePolicy(policy)`
-- `deriveRateLimitBucketId(pepper, policyKey, subject)`: keyed bucket id (64 hex chars), never contains the subject
-- `ModulePackBE_RateLimit`
+```json
+{
+  "dependencies": {
+    "@nu-art/rate-limit-backend": "?"
+  }
+}
+```
 
-## Config (`ModuleBE_RateLimit`)
-
-| Field | Default | Meaning |
-|---|---|---|
-| `pepperSecretName` | `rate-limit--pepper` | Secret Manager secret used as the HMAC key for bucket ids. Created on first use when missing (`GeneratedSecret`) |
-| `policies` | `{}` | Per policy key overrides of `windowMs` / `limit` |
-| `rejectMessage` | `Too many requests. Please try again later.` | User message of the 429 |
-
-See `rate-limit/.rules/how-to-use.mdc` for setup and usage.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get cca9af4465495e2645d8e9413f8a15a2`.

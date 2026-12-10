@@ -1,14 +1,18 @@
 # @nu-art/archiving-shared
 
-Shared API definitions and types for the archiving feature. Used by archiving-backend and archiving-frontend.
+## Purpose
+archiving keeps prior versions of documents of registered collections and serves hard delete and document history. This package is the shared contract: `ApiDef_Archiving` and its request types.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/api-types` — ApiDefResolver, BodyApi, QueryApi, HttpMethod
-- `@nu-art/ts-common` — DB_Object, UniqueId
+```json
+{
+  "dependencies": {
+    "@nu-art/archiving-shared": "?"
+  }
+}
+```
 
-## Exports
-
-- `RequestBody_HardDeleteUnique`, `RequestQuery_DeleteAll`, `RequestQuery_GetHistory`, `ApiStruct_Archiving`, `ApiDef_Archiving`
-
-No `@nu-art/thunderstorm-*` dependency.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get e0d0e33b4f62b6b26aa0658aeb2b9482`.

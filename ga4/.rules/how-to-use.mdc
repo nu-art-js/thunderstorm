@@ -1,17 +1,10 @@
 ---
-description: How to use ga4 lib - consent-gated Google Analytics 4 composed with the consent lib
+description: How to use the ga4 lib (consent-gated Google Analytics 4), pointer to its knowledge
 alwaysApply: false
 ---
 
 # How to use GA4
 
-- Package `@nu-art/ga4-frontend`: `ModuleFE_GA4`, `Ga4Controller`, `ModulePackFE_GA4`.
-- Depends on `ConsentSource` (consent-shared) only. The app wires it with `ModuleFE_GA4.setConsentSource(ModuleFE_Consent)`.
-- Config: `measurementId` (required to enable), `analyticsCategory` ('analytics'), `marketingCategory` ('marketing'), `sendPageView`.
-- Call `ModuleFE_GA4.event(...)` / `pageView(...)` freely. They no-op without consent.
+`@nu-art/ga4-frontend` loads Google Analytics 4 only after the visitor grants consent, through a `ConsentSource`. The how-to and the rules live in knowledge, not here.
 
-## Forbidden
-
-- Do not add a gtag `<script>` to index.html. Only ModuleFE_GA4 loads it, after consent.
-- Do not queue events before consent.
-- Do not import `@nu-art/consent-frontend` from this lib.
+Use knowledge.get via the Beamz MCP with id 9c6250cd52762415828db192ee53cd3f (how to wire and use it) and 6e5e6f88a2f9f2cd2c6bf541cb049c14 (its rules).

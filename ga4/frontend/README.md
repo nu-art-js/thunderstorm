@@ -1,25 +1,18 @@
 # @nu-art/ga4-frontend
 
-Google Analytics 4 (gtag.js), gated by consent. It depends only on `ConsentSource` from `@nu-art/consent-shared`; the app passes its consent module.
+## Purpose
+ga4 is Google Analytics 4 (gtag.js) gated by consent: no script, cookie or event before the visitor grants the analytics category. This package is the library's only package: `ModuleFE_GA4`, `Ga4Controller` and `ModulePackFE_GA4`.
 
-```typescript
-import {ModulePackFE_GA4, ModuleFE_GA4} from '@nu-art/ga4-frontend';
-import {ModuleFE_Consent} from '@nu-art/consent-frontend';
+## Install
+Add the package as a dependency in your `__package.json`:
 
-.addModules(...ModulePackFE_Consent, ...ModulePackFE_GA4)
-ModuleFE_GA4.setConsentSource(ModuleFE_Consent);   // the app composes the two
-
-// config
-ModuleFE_GA4: {measurementId: 'G-XXXXXXX', sendPageView: false}
+```json
+{
+  "dependencies": {
+    "@nu-art/ga4-frontend": "?"
+  }
+}
 ```
 
-Behaviour:
-- **Before consent for `analytics`:** no script, no cookie, no `dataLayer`, no `gtag`. Events are dropped, not queued.
-- **On grant:**
-  - Consent Mode v2 starts with a default of all denied, then updates `analytics_storage` to granted.
-  - `ad_storage`, `ad_user_data` and `ad_personalization` follow the `marketing` category.
-  - The gtag script is then loaded once.
-- **On withdrawal:** consent is updated to denied, `window['ga-disable-<id>'] = true` is set, `_ga*` cookies are expired, and events are dropped. The already loaded script cannot be unloaded.
-- `event(name, params)` and `pageView(params)` return false when dropped.
-
-`Ga4Controller` holds the logic with an injectable environment (`global`, `loadScript`, `deleteCookies`) and is what the tests cover.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get 9c6250cd52762415828db192ee53cd3f`.
