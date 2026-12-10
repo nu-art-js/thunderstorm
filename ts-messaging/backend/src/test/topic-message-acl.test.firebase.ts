@@ -58,7 +58,7 @@ async function permissionsUpdatedAt(account: DB_Account): Promise<number | undef
 }
 
 async function topicGroupCount(topicId: UniqueId): Promise<number> {
-	const ids = (['readers', 'writers', 'creators', 'deleters', 'owners'] as const).map(key => deriveEntityGroupId(topicId, key));
+	const ids = (['readers', 'writers', 'deleters', 'owners'] as const).map(key => deriveEntityGroupId(topicId, key));
 	let count = 0;
 	for (const id of ids)
 		if (await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(id))
@@ -101,7 +101,6 @@ describe('ts-messaging per-topic ACL', () => {
 				__access: {
 					readers: [...(access?.readers ?? [])],
 					writers: [],
-					creators: [...(access?.creators ?? [])],
 					deleters: [...(access?.deleters ?? [])],
 					owners: [...(access?.owners ?? [])],
 				},
@@ -149,17 +148,15 @@ describe('ts-messaging per-topic ACL', () => {
 			const access: DocumentAccessInner = {
 				readers: [readerGroupId, writerGroupId],
 				writers: [writerGroupId],
-				creators: [writerGroupId],
 				deleters: [writerGroupId],
 				owners: [writerGroupId],
 			};
-			ModuleBE_MessagingAccess.registerTopicAccess(dbKey, async () => ({__access: {...access, creators: []}}));
+			ModuleBE_MessagingAccess.registerTopicAccess(dbKey, async () => ({__access: {...access}}));
 
 			const before = await permissionsUpdatedAt(writer);
 			const topic = await asAccount(writer, () => ModuleBE_TopicDB.create.item({anchor: {dbKey, id: generateHex(32)}}));
 			const stored = await ModuleBE_TopicDB.query.uniqueUnmanipulated(topic._id) as {__access?: DocumentAccessInner} | undefined;
 			expect(stored?.__access?.writers).to.deep.equal([writerGroupId]);
-			expect(stored?.__access?.creators).to.deep.equal([]);
 			expect(await topicGroupCount(topic._id)).to.equal(0);
 
 			const message = await asAccount(writer, () => ModuleBE_MessageDB.create.item({topicId: topic._id, text: 'from the writer group'}));

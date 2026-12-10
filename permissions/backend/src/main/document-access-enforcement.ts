@@ -30,7 +30,6 @@ function documentAccessBypassed(): boolean {
 const documentAccessInnerValidator: Record<keyof DocumentAccessInner, typeof tsValidator_arrayOfUniqueIds> = {
 	readers: tsValidator_arrayOfUniqueIds,
 	writers: tsValidator_arrayOfUniqueIds,
-	creators: tsValidator_arrayOfUniqueIds,
 	deleters: tsValidator_arrayOfUniqueIds,
 	owners: tsValidator_arrayOfUniqueIds,
 };
@@ -58,7 +57,6 @@ function defaultAccessFields(callerAccessIds: UniqueId[]): DocumentAccessFields 
 		__access: {
 			readers: [callerId],
 			writers: [callerId],
-			creators: [callerId],
 			deleters: [callerId],
 			owners: [callerId],
 		}
@@ -169,7 +167,6 @@ export function copyAccessFields(source: Record<string, unknown>): DocumentAcces
 		__access: {
 			readers: [...(access?.readers ?? [])],
 			writers: [...(access?.writers ?? [])],
-			creators: [...(access?.creators ?? [])],
 			deleters: [...(access?.deleters ?? [])],
 			owners: [...(access?.owners ?? [])],
 		}

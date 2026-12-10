@@ -29,7 +29,7 @@ export function creatorPersonalGroupId(): UniqueId | undefined {
 
 /**
  * The __access a new access group gets.
- * The group's own id stays on readers, so a member can read the row. creators stays empty.
+ * The group's own id stays on readers, so a member can read the row.
  * System create: readers [admin, group], writers [admin].
  * A person creates: admin and their personal group on readers, writers, deleters and owners.
  */
@@ -38,7 +38,6 @@ export function accessGroupCreateAccess(groupId: UniqueId, creatorGroupId?: Uniq
 		return {
 			readers: [permissionsAdminGroupId, groupId],
 			writers: [permissionsAdminGroupId],
-			creators: [],
 			deleters: [],
 			owners: [],
 		};
@@ -47,7 +46,6 @@ export function accessGroupCreateAccess(groupId: UniqueId, creatorGroupId?: Uniq
 	return {
 		readers: filterDuplicates([...holders, groupId]),
 		writers: [...holders],
-		creators: [],
 		deleters: [...holders],
 		owners: [...holders],
 	};

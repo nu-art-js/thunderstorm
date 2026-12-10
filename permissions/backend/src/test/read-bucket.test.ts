@@ -16,7 +16,6 @@ describe('Read bucket', () => {
 		expect(access.writers).to.deep.equal([GroupId_BootstrapServiceAccount]);
 		expect(access.owners).to.deep.equal([]);
 		expect(access.deleters).to.deep.equal([]);
-		expect(access.creators).to.deep.equal([]);
 	});
 
 	it('permissions admins can still write ordinary groups', () => {
@@ -29,7 +28,6 @@ describe('Read bucket', () => {
 		expect(access.writers).to.deep.equal([GroupId_BootstrapServiceAccount]);
 		expect(access.owners).to.deep.equal([]);
 		expect(access.deleters).to.deep.equal([]);
-		expect(access.creators).to.deep.equal([]);
 	});
 
 	it('an existing bootstrap group gains a permissions-admin reader', async () => {
@@ -42,7 +40,6 @@ describe('Read bucket', () => {
 				__access: {
 					readers: [GroupId_BootstrapServiceAccount],
 					writers: [GroupId_BootstrapServiceAccount],
-					creators: [],
 					deleters: [],
 					owners: [],
 				},

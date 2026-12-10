@@ -7,7 +7,7 @@
 import {expect} from 'chai';
 import {restoreSystemFields, upgradeStoredRow, upgradeValidationView} from '../main/mongo/upgrade-write.js';
 
-const access = () => ({readers: ['r'], writers: ['w'], creators: [], deleters: [], owners: ['o']});
+const access = () => ({readers: ['r'], writers: ['w'], deleters: [], owners: ['o']});
 
 function storedRow() {
 	return {_id: 'a', _v: '1.0.0', label: 'old', __created: 1, __updated: 2, __access: access()};
@@ -33,7 +33,7 @@ describe('upgrade write — system fields', () => {
 		const row: Record<string, unknown> = storedRow();
 		const stored = upgradeStoredRow(row);
 		row.label = 'new';
-		row.__access = {readers: [], writers: ['intruder'], creators: [], deleters: [], owners: []};
+		row.__access = {readers: [], writers: ['intruder'], deleters: [], owners: []};
 		restoreSystemFields(row, stored);
 		expect(row).to.deep.equal({_id: 'a', _v: '1.0.0', label: 'new', __created: 1, __updated: 2, __access: access()});
 	});

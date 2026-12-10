@@ -38,7 +38,7 @@ type AccessCarrier = {
 };
 
 /** Topic rows still mint these groups. Delete and own stay on the owning document. */
-const TopicEntityAccessKeys = ['readers', 'writers', 'creators'] as const satisfies readonly (keyof DocumentAccessInner)[];
+const TopicEntityAccessKeys = ['readers', 'writers'] as const satisfies readonly (keyof DocumentAccessInner)[];
 
 function resolveCallerAccessIds(scopedDict: ScopedAccessIds): UniqueId[] {
 	const selfIds = scopedDict[AccessScope_Self] ?? [];
@@ -96,7 +96,6 @@ export class ModuleBE_MessagingAccess_Class
 			__access: {
 				readers: [...(topicAccess.readers ?? [])],
 				writers: [authorGroupId],
-				creators: [],
 				deleters: filterDuplicates([
 					authorGroupId,
 					...(topicAccess.deleters ?? []),

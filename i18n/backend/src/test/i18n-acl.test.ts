@@ -108,14 +108,13 @@ describe('i18n ACL - four groups per locale', () => {
 });
 
 describe('i18n ACL - documents minted with their locale groups', () => {
-	it('locale and override docs carry the four groups plus read bucket, creators = writers', () => {
+	it('locale and override docs carry the four groups plus read bucket', () => {
 		const access = i18nLocaleAccess('nl_NL').__access;
 		const derived = deriveEntityAccessFields(localeIdFromCode('nl_NL')).__access;
 		expect(access.readers).to.deep.equal([...derived.readers, GroupId_ReadBucket]);
 		expect(access.writers).to.deep.equal(derived.writers);
 		expect(access.deleters).to.deep.equal(derived.deleters);
 		expect(access.owners).to.deep.equal(derived.owners);
-		expect(access.creators).to.deep.equal(derived.writers);
 	});
 });
 

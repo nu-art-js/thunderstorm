@@ -55,7 +55,6 @@ describe('document access admin stamp', () => {
 			__access: {
 				readers: ['owner-group'],
 				writers: ['owner-group'],
-				creators: [],
 				deleters: [],
 				owners: ['owner-group'],
 			},
@@ -77,12 +76,11 @@ describe('document access admin stamp', () => {
 				__access: {
 					readers: ['caller-group'],
 					writers: ['caller-group'],
-					creators: ['caller-group'],
 					deleters: ['caller-group'],
 					owners: ['caller-group'],
 				},
 			};
-			const item: {title: string; __access?: DocumentAccessInner} = {title: 'edit', __access: {readers: ['intruder'], writers: [], creators: [], deleters: [], owners: []}};
+			const item: {title: string; __access?: DocumentAccessInner} = {title: 'edit', __access: {readers: ['intruder'], writers: [], deleters: [], owners: []}};
 			await preWrite(item, original);
 			expect(item.__access?.readers).to.deep.equal(['caller-group']);
 		});

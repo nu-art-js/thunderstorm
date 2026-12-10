@@ -96,7 +96,6 @@ describe('message ACL buckets', () => {
 				deriveEntityGroupId(topic._id, 'deleters'),
 				MessagingAdminGroupId,
 			]);
-			expect(access.creators).to.deep.equal([]);
 		});
 	});
 

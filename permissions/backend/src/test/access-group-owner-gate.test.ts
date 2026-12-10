@@ -14,7 +14,7 @@ import {AccessScope_Self, definePermissionScope, PermissionScope_AccessGroup} fr
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds} from '../main/consts.js';
 import {wireDocumentAccess} from '../main/document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../main/access-group-stamp.js';
-import {type AccessGroupGateScope, assertAccessGroupWriteAllowed, callerHoldsScope} from '../main/access-group-update-gate.js';
+import {type AccessGroupGateRow, type AccessGroupGateScope, assertAccessGroupWriteAllowed, callerHoldsScope} from '../main/access-group-update-gate.js';
 
 const adminGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/permissions-admin');
 const GateTestScope = definePermissionScope('access-group-gate-test', ['read', 'write'] as const);
@@ -66,7 +66,6 @@ describe('access group owner gate', () => {
 			expect(access.writers).to.have.members([adminGroupId, creatorGroupId]);
 			expect(access.deleters).to.have.members([adminGroupId, creatorGroupId]);
 			expect(access.owners).to.have.members([adminGroupId, creatorGroupId]);
-			expect(access.creators).to.deep.equal([]);
 		});
 	});
 
@@ -78,7 +77,6 @@ describe('access group owner gate', () => {
 				expect(accessGroupCreateAccess(groupId, creatorPersonalGroupId())).to.deep.equal({
 					readers: [adminGroupId, groupId],
 					writers: [adminGroupId],
-					creators: [],
 					deleters: [],
 					owners: [],
 				});
@@ -92,7 +90,7 @@ describe('access group owner gate', () => {
 			MemKey_AccountId.set(creatorAccountId as never);
 			MemKey_UserAccessIds.set({[AccessScope_Self]: [creatorGroupId]});
 			const original = {_id: groupId, key: 'team', type: 'custom', label: 'Team', members: [], scopeEntries: [] as UniqueId[], __access: accessGroupCreateAccess(groupId, creatorPersonalGroupId())};
-			const next: Record<string, unknown> & {__access?: DocumentAccessInner} = {...original, label: 'Team A', members: ['someone' as UniqueId]};
+			const next: AccessGroupGateRow & {_id: UniqueId; label: string; members: UniqueId[]; __access?: DocumentAccessInner} = {...original, label: 'Team A', members: ['someone' as UniqueId]};
 
 			await preWrite(next, original);
 			await assertAccessGroupWriteAllowed(original, next, creator, loadScopes);

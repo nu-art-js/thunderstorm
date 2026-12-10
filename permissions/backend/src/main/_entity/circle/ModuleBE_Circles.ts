@@ -80,7 +80,6 @@ export class ModuleBE_Circles_Class
 			__access: {
 				readers: [circleGroupId(item._id!)],
 				writers: [ownerGroupId],
-				creators: [],
 				deleters: [ownerGroupId],
 				owners: [ownerGroupId],
 			}
@@ -94,7 +93,6 @@ export class ModuleBE_Circles_Class
 			__access: {
 				readers: [circleGroupId(item.circleId)],
 				writers: [memberGroupId, ownerGroupId],
-				creators: [],
 				deleters: [memberGroupId, ownerGroupId],
 				owners: [ownerGroupId],
 			}

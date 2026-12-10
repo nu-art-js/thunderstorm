@@ -174,7 +174,6 @@ class ModuleBE_Permissions_Class
 				__access: {
 					readers: [GroupId_PermissionsAdmin, GroupId_BootstrapServiceAccount],
 					writers: [GroupId_BootstrapServiceAccount],
-					creators: [],
 					deleters: [],
 					owners: [],
 				}
@@ -185,7 +184,6 @@ class ModuleBE_Permissions_Class
 				__access: {
 					readers: [GroupId_PermissionsAdmin, GroupId_BootstrapServiceAccount],
 					writers: [GroupId_BootstrapServiceAccount],
-					creators: [],
 					deleters: [],
 					owners: [],
 				}
@@ -195,7 +193,6 @@ class ModuleBE_Permissions_Class
 			__access: {
 				readers: [GroupId_PermissionsAdmin, item._id],
 				writers: [GroupId_PermissionsAdmin],
-				creators: [],
 				deleters: [],
 				owners: [],
 			}
@@ -221,7 +218,6 @@ class ModuleBE_Permissions_Class
 				owners: [personalGroupId],
 				readers: [personalGroupId, GroupId_BootstrapServiceAccount],
 				writers: [personalGroupId, GroupId_BootstrapServiceAccount],
-				creators: [],
 				deleters: [GroupId_BootstrapServiceAccount],
 			}
 		};
@@ -236,7 +232,6 @@ class ModuleBE_Permissions_Class
 				owners: [personalGroupId],
 				readers: [personalGroupId, GroupId_BootstrapServiceAccount, ...extraReaders],
 				writers: [personalGroupId, GroupId_BootstrapServiceAccount],
-				creators: [],
 				deleters: [personalGroupId, GroupId_BootstrapServiceAccount],
 			}
 		};
@@ -1178,7 +1173,6 @@ class ModuleBE_Permissions_Class
 			__access: {
 				readers: filterDuplicates([...readers, GroupId_PermissionsAdmin]),
 				writers: existing.__access?.writers?.length ? existing.__access.writers : [GroupId_BootstrapServiceAccount],
-				creators: existing.__access?.creators ?? [],
 				deleters: existing.__access?.deleters ?? [],
 				owners: existing.__access?.owners ?? [],
 			},
