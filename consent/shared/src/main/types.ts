@@ -35,6 +35,9 @@ export type ConsentChoice = {
 	granted: Record<ConsentCategoryKey, boolean>;
 };
 
+/** `decision` is a new visitor choice. `restore` reapplies a choice that was already stored. */
+export type ConsentApplyOrigin = 'decision' | 'restore';
+
 /**
  * The read side of consent. Libraries that must respect consent (analytics, embeds) depend on this
  * interface only; the app passes them its consent module.
@@ -42,6 +45,6 @@ export type ConsentChoice = {
 export type ConsentSource = {
 	/** True only after an explicit grant; false before any decision. */
 	isGranted(category: ConsentCategoryKey): boolean;
-	/** Calls `listener(granted)` on every change of `category`. Returns an unsubscribe function. */
-	subscribe(category: ConsentCategoryKey, listener: (granted: boolean) => void): () => void;
+	/** Calls `listener(granted, origin)` on every change of `category`. Returns an unsubscribe function. */
+	subscribe(category: ConsentCategoryKey, listener: (granted: boolean, origin?: ConsentApplyOrigin) => void): () => void;
 };

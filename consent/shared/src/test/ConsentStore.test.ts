@@ -98,6 +98,21 @@ describe('consent - ConsentStore', () => {
 		expect(storage.data.size).to.equal(0);
 	});
 
+	it('restores a current choice and leaves a stale policy version unapplied', () => {
+		const store = create();
+		const heard: string[] = [];
+		store.subscribe(ConsentCategory_Analytics, (granted, origin) => heard.push(`${origin}:${granted}`));
+		expect(store.restore({policyVersion: 2, decidedAt: now, granted: {analytics: true}})).to.equal(false);
+		expect(store.isGranted(ConsentCategory_Analytics)).to.equal(false);
+		expect(store.hasDecided()).to.equal(false);
+		expect(store.restore({policyVersion: 1, decidedAt: now - day, granted: {analytics: true}})).to.equal(true);
+		expect(store.isGranted(ConsentCategory_Analytics)).to.equal(true);
+		expect(store.getChoice()?.decidedAt).to.equal(now - day);
+		expect(heard).to.deep.equal(['restore:true']);
+		store.decide({[ConsentCategory_Analytics]: false});
+		expect(heard[heard.length - 1]).to.equal('decision:false');
+	});
+
 	it('asks again after a policy version bump', () => {
 		create().acceptAll();
 		const store = create({policyVersion: 2});

@@ -10,6 +10,7 @@ import {
 	DefaultConsentCategories,
 	type ConsentCategoryDef,
 	type ConsentCategoryKey,
+	type ConsentApplyOrigin,
 	type ConsentChoice,
 	type ConsentSource,
 	type ConsentStorage,
@@ -68,6 +69,7 @@ export class ModuleFE_Consent_Class
 	}
 
 	getPrivacyPolicyUrl = (): string => this.config.privacyPolicyUrl;
+	getPolicyVersion = (): number => this.config.policyVersion;
 	getCategories = (): ConsentCategoryDef[] => this.getStore().getCategories();
 	getChoice = (): ConsentChoice | undefined => this.getStore().getChoice();
 	hasDecided = (): boolean => this.getStore().hasDecided();
@@ -76,8 +78,14 @@ export class ModuleFE_Consent_Class
 	rejectAll = (): void => this.getStore().rejectAll();
 	decide = (granted: Record<ConsentCategoryKey, boolean>): void => this.getStore().decide(granted);
 	withdraw = (): void => this.getStore().withdraw();
-	subscribe = (category: ConsentCategoryKey, listener: (granted: boolean) => void): () => void => this.getStore().subscribe(category, listener);
+	subscribe = (category: ConsentCategoryKey, listener: (granted: boolean, origin?: ConsentApplyOrigin) => void): () => void => this.getStore().subscribe(category, listener);
+	restore = (choice: ConsentChoice): boolean => this.getStore().restore(choice);
 	onChange = (listener: (choice: ConsentChoice | undefined) => void): () => void => this.getStore().onChange(listener);
+
+	/** Logout clears this browser. The account record is not stored here. */
+	__onClearWebsiteData = () => {
+		this.withdraw();
+	};
 
 	/** Re-opens the banner with the per-category choices (for a "Cookie settings" footer link). */
 	openSettings = (): void => this.settingsListeners.forEach(listener => listener());
