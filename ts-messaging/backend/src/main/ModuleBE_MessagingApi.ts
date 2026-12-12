@@ -1,12 +1,10 @@
 import {Module} from '@nu-art/ts-common';
 import {ApiHandler} from '@nu-art/http-server';
-import {RequirePermission} from '@nu-art/permissions-backend';
 import {
 	API_Messaging,
 	ApiDef_Messaging,
 	PaginatedMessagesRequest,
 	PaginatedMessagesResponse,
-	PermissionScope_MessagingRead,
 } from '@nu-art/ts-messaging-shared';
 import {ModuleBE_MessageDB} from './ModuleBE_MessageDB.js';
 
@@ -19,7 +17,6 @@ export class ModuleBE_MessagingApi_Class
 		super('MessagingApi');
 	}
 
-	@RequirePermission(PermissionScope_MessagingRead, 'read')
 	@ApiHandler(ApiDef_Messaging.getMessages)
 	async getMessages(body: API_Messaging['getMessages']['Body']): Promise<PaginatedMessagesResponse> {
 		return this.listMessages(body);
