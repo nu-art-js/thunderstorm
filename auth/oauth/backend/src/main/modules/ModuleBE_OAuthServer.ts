@@ -503,11 +503,17 @@ export class ModuleBE_OAuthServer_Class
 				throw new BadImplementationException('Consent grant is missing sessionId');
 
 			const dbSession = await ModuleBE_SessionDB._session.query.byId(grant.sessionId);
+			const endAt = await this.sessionEndAt(grant.resource, grant.sessionId, Date.now() + this.config.refreshTokenTtlMs);
+			if (endAt <= Date.now()) {
+				res.status(400).json({error: 'invalid_grant', error_description: 'Invalid or expired refresh token'});
+				return;
+			}
 
 			const refreshTokenValue = await this.issueRefreshToken(
 				grant.userId,
 				grant.clientId,
 				grant.scopes,
+				endAt,
 				{
 					resource: grant.resource,
 					sessionId: dbSession._id,
@@ -527,7 +533,12 @@ export class ModuleBE_OAuthServer_Class
 		}
 
 		const accessToken = await this.issueAccessToken(grant.userId, grant.clientId, grant.scopes);
-		const refreshTokenValue = await this.issueRefreshToken(grant.userId, grant.clientId, grant.scopes);
+		const refreshTokenValue = await this.issueRefreshToken(
+			grant.userId,
+			grant.clientId,
+			grant.scopes,
+			Date.now() + this.config.refreshTokenTtlMs,
+		);
 
 		this.logInfo(`  TOKEN ISSUED: clientId=${clientId}, scopes=[${grant.scopes.join(', ')}]`);
 		res.json({
@@ -563,14 +574,22 @@ export class ModuleBE_OAuthServer_Class
 			if (!tokenRecord.sessionId)
 				throw new BadImplementationException('Session-JWT refresh token is missing sessionId');
 
+			const endAt = await this.sessionEndAt(tokenRecord.resource, tokenRecord.sessionId, tokenRecord.expiresAt);
+			if (endAt <= Date.now()) {
+				await this.sessionRefreshRejected?.(tokenRecord);
+				res.status(400).json({error: 'invalid_grant', error_description: 'Invalid or expired refresh token'});
+				return;
+			}
+
 			// Refresh token already authorized this call. Session module verifies the (possibly
 			// expired) JWT signature and re-mints claims without collectSessionData.
-			const dbSession = await ModuleBE_SessionDB._session.rotate.refreshViaExpiredJwt.byId(tokenRecord.sessionId);
+			const dbSession = await ModuleBE_SessionDB._session.rotate.refreshViaExpiredJwt.byId(tokenRecord.sessionId, endAt);
 
 			const newRefreshToken = await this.issueRefreshToken(
 				tokenRecord.userId,
 				tokenRecord.clientId,
 				tokenRecord.scopes,
+				endAt,
 				{
 					resource: tokenRecord.resource,
 					sessionId: dbSession._id,
@@ -592,7 +611,12 @@ export class ModuleBE_OAuthServer_Class
 		}
 
 		const accessToken = await this.issueAccessToken(tokenRecord.userId, tokenRecord.clientId, tokenRecord.scopes);
-		const newRefreshToken = await this.issueRefreshToken(tokenRecord.userId, tokenRecord.clientId, tokenRecord.scopes);
+		const newRefreshToken = await this.issueRefreshToken(
+			tokenRecord.userId,
+			tokenRecord.clientId,
+			tokenRecord.scopes,
+			tokenRecord.expiresAt,
+		);
 
 		await ModuleBE_OAuthTokenDB.set.item({...tokenRecord, revoked: true});
 
@@ -644,6 +668,7 @@ export class ModuleBE_OAuthServer_Class
 		userId: string,
 		clientId: string,
 		scopes: string[],
+		expiresAt: number,
 		options?: {
 			resource?: string;
 			sessionId?: string;
@@ -658,7 +683,7 @@ export class ModuleBE_OAuthServer_Class
 			clientId,
 			userId,
 			scopes,
-			expiresAt: Date.now() + this.config.refreshTokenTtlMs,
+			expiresAt,
 			issuedAt: Date.now(),
 			revoked: false,
 			tokenType: 'refresh',
@@ -678,6 +703,14 @@ export class ModuleBE_OAuthServer_Class
 				scopes.add(scope);
 		}
 		return Array.from(scopes);
+	}
+
+	/** Earlier of the approval token's end and the binder's end for this login. */
+	private async sessionEndAt(resource: string | undefined, sessionId: string, tokenExpiresAt: number): Promise<number> {
+		const applicative = await this.resolveContextBinder(resource)?.sessionEndAt?.(sessionId);
+		if (applicative === undefined)
+			return tokenExpiresAt;
+		return Math.min(tokenExpiresAt, applicative);
 	}
 
 	private resolveContextBinder(resource: string | undefined): OAuthContextBinder | undefined {

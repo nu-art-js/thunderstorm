@@ -40,6 +40,8 @@ export type OAuthContextBinder = {
 	resolveConsentRedirect: (authReqId: string, resource?: string) => string;
 	loadConsentContext: (accountId: string, resource?: string) => Promise<OAuthConsentContext>;
 	mintSession: (params: OAuthContextMintParams) => Promise<string>;
+	/** Absolute end of this login, in ms. Undefined when this binder has no earlier end. */
+	sessionEndAt?: (sessionId: string) => Promise<number | undefined>;
 };
 
 // Predicate a module supplies at registration to claim the (opaque) RFC 8707 resource(s) it governs.
