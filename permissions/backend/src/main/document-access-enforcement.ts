@@ -6,7 +6,8 @@ import {AccessScope_Self, AllDocumentAccessKeys} from '@nu-art/permissions-share
 import {filterDuplicates, tsValidateResult, tsValidator_arrayOfUniqueIds, UniqueId} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {MemKey} from '@nu-art/ts-common/mem-storage/MemStorage';
-import {MemKey_UserAccessIds} from './consts.js';
+import {DBDef_Session} from '@nu-art/user-account-shared';
+import {MemKey_SessionExtraReaders, MemKey_UserAccessIds} from './consts.js';
 
 type AccessCarrier = { __access?: DocumentAccessInner };
 
@@ -99,13 +100,32 @@ function createQueryInterceptor<Database extends DB_Prototype>(
 	};
 }
 
+async function stampResolved<Database extends DB_Prototype>(
+	dbItem: Database['uiType'],
+	resolver: AccessContextResolver<Database>,
+): Promise<void> {
+	const item = dbItem as AccessCarrier;
+	const resolved = await resolver(dbItem);
+	item.__access = withAdminReader(resolved.__access);
+}
+
 function createPreWriteInterceptor<Database extends DB_Prototype>(
 	resolverProvider: () => AccessContextResolver<Database> | undefined,
-	scopeKeysProvider: () => string[] | undefined
+	scopeKeysProvider: () => string[] | undefined,
+	dbKey: string,
 ): PreWriteInterceptor<Database> {
 	return async (dbItem, original) => {
 		if (documentAccessBypassed())
 			return;
+
+		const resolver = resolverProvider();
+		// A token refresh has no caller. The people named for this login must still be stamped, or the owner's list cannot read the sign-in and calls it expired.
+		// Example: Cursor refreshes a job login. Erin and Alice stay readers. A repair names them again when a previous refresh dropped them.
+		const namedHolders = dbKey === DBDef_Session.dbKey && (MemKey_SessionExtraReaders.get([]).length > 0 || (!getCallerScopedAccessIds() && !original));
+		if (namedHolders && resolver) {
+			await stampResolved(dbItem, resolver);
+			return;
+		}
 
 		const scopedDict = getCallerScopedAccessIds();
 		if (!scopedDict)
@@ -115,7 +135,6 @@ function createPreWriteInterceptor<Database extends DB_Prototype>(
 		delete item.__access;
 
 		if (!original) {
-			const resolver = resolverProvider();
 			if (resolver) {
 				const resolved = await resolver(dbItem);
 				item.__access = resolved.__access;
@@ -221,6 +240,6 @@ export function wireDocumentAccess<Database extends DB_Prototype>(
 ): void {
 	patchCollectionValidator(dbModule);
 	dbModule.registerQueryInterceptor(createQueryInterceptor(scopeKeysProvider));
-	dbModule.registerPreWriteInterceptor(createPreWriteInterceptor(resolverProvider, scopeKeysProvider));
+	dbModule.registerPreWriteInterceptor(createPreWriteInterceptor(resolverProvider, scopeKeysProvider, dbModule.dbDef.dbKey));
 	dbModule.registerPreDeleteInterceptor(createPreDeleteInterceptor(scopeKeysProvider));
 }
