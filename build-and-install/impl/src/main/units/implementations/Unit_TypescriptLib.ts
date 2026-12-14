@@ -71,22 +71,122 @@ const defaultTestPatterns: Record<TestType, string> = {
 	playwright: '**/*.test.playwright.ts'
 };
 const CONST_ESM_PREFIX = 'export NODE_OPTIONS=\'--import data:text/javascript,import%20%7B%20register%20%7D%20from%20%22node%3Amodule%22%3B%20import%20%7B%20pathToFileURL%20%7D%20from%20%22node%3Aurl%22%3B%20register%28%22ts-node%2Fesm%22%2C%20pathToFileURL%28%22.%2F%22%29%29%3B\'';
-const NodeTestGlobals = 'data:text/javascript,' + encodeURIComponent(
-	`import {after, afterEach, before, beforeEach, describe, it} from 'node:test'; Object.assign(globalThis, {describe, it, before, after, beforeEach, afterEach});`
-).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+const NodeTestGlobals = 'data:text/javascript,' + encodeURIComponent([
+	'import {after, afterEach, before, beforeEach, describe, it} from "node:test";',
+	'const suiteBoxes = [{ms: 0}];',
+	'function currentBox() { return suiteBoxes[suiteBoxes.length - 1]; }',
+	'function limitOf(own, suite) { return own.ms == null ? suite.ms : own.ms; }',
+	'function arm(ms, fail) {',
+	'  if (!(ms > 0)) return undefined;',
+	'  return setTimeout(() => fail(new Error("Timeout of " + ms + "ms exceeded")), ms);',
+	'}',
+	'function bindTest(fn, own, suite) {',
+	'  if (fn.length > 0) {',
+	'    return function(t) {',
+	'      return new Promise((resolve, reject) => {',
+	'        let timer;',
+	'        let settled = false;',
+	'        const clear = () => { if (timer) clearTimeout(timer); };',
+	'        function done(err) {',
+	'          if (settled) return;',
+	'          settled = true;',
+	'          clear();',
+	'          if (err) reject(err instanceof Error ? err : new Error(String(err)));',
+	'          else resolve();',
+	'        }',
+	'        const ctx = {',
+	'          timeout(ms) { own.ms = ms; clear(); timer = arm(ms, done); },',
+	'          skip() { clear(); t.skip(); }',
+	'        };',
+	'        timer = arm(limitOf(own, suite), done);',
+	'        try { fn.call(ctx, done); } catch (e) { done(e); }',
+	'      });',
+	'    };',
+	'  }',
+	'  return function(t) {',
+	'    let timer;',
+	'    let fail;',
+	'    const timed = new Promise((_, reject) => { fail = reject; });',
+	'    const clear = () => { if (timer) clearTimeout(timer); };',
+	'    const ctx = {',
+	'      timeout(ms) { own.ms = ms; clear(); timer = arm(ms, fail); },',
+	'      skip() { clear(); t.skip(); }',
+	'    };',
+	'    timer = arm(limitOf(own, suite), fail);',
+	'    let result;',
+	'    try { result = fn.call(ctx, t); }',
+	'    catch (e) { clear(); throw e; }',
+	'    if (result && typeof result.then === "function") return Promise.race([result, timed]).finally(clear);',
+	'    clear();',
+	'    return result;',
+	'  };',
+	'}',
+	'function chain(register, kind, name, options, fn) {',
+	'  let title = name;',
+	'  let opts = options;',
+	'  let body = fn;',
+	'  if (typeof name === "function") { body = name; title = undefined; opts = undefined; }',
+	'  else if (typeof options === "function") { body = options; opts = undefined; }',
+	'  const suite = currentBox();',
+	'  const own = {ms: null};',
+	'  if (kind === "suite") {',
+	'    const user = body;',
+	'    const nested = {ms: suite.ms};',
+	'    body = function(t) {',
+	'      suiteBoxes.push(nested);',
+	'      try {',
+	'        return user.call({ timeout(ms) { nested.ms = ms; }, skip() { t.skip(); } }, t);',
+	'      } finally { suiteBoxes.pop(); }',
+	'    };',
+	'    if (title === undefined) register(body);',
+	'    else if (opts === undefined) register(title, body);',
+	'    else register(title, opts, body);',
+	'    return { timeout(ms) { nested.ms = ms; return this; } };',
+	'  } else {',
+	'    const bound = bindTest(body, own, suite);',
+	'    if (title === undefined) register(bound);',
+	'    else if (opts === undefined) register(title, bound);',
+	'    else register(title, opts, bound);',
+	'    return { timeout(ms) { own.ms = ms; return this; } };',
+	'  }',
+	'}',
+	'function wrap(register, kind) {',
+	'  const wrapped = (name, options, fn) => chain(register, kind, name, options, fn);',
+	'  for (const key of ["skip", "todo", "only"]) {',
+	'    if (typeof register[key] === "function") {',
+	'      const child = register[key];',
+	'      wrapped[key] = (name, options, fn) => chain(child, kind, name, options, fn);',
+	'    }',
+	'  }',
+	'  return wrapped;',
+	'}',
+	'Object.assign(globalThis, {',
+	'  describe: wrap(describe, "suite"),',
+	'  it: wrap(it, "test"),',
+	'  before: wrap(before, "test"),',
+	'  after: wrap(after, "test"),',
+	'  beforeEach: wrap(beforeEach, "test"),',
+	'  afterEach: wrap(afterEach, "test")',
+	'});',
+].join('\n')).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
 
 function usesNodeTestRunner(config: Unit_TypescriptLib_Config): boolean {
-	return config.packageJson.unitConfig?.testRunner === 'node';
+	return config.packageJson.unitConfig?.testRunner !== 'mocha';
 }
 
 /** One Node test process per file. Concurrency stays 1 so a package shares one emulator and one Mongo container. */
-function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext): string {
+function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext, embedInDoubleQuotes = false): string {
 	const testCases = runtimeContext.runtimeParams.testCases;
 	const namePattern = testCases?.length ? ` --test-name-pattern '${testCases.join('|')}'` : '';
 	const debugPort = runtimeContext.runtimeParams.testDebugPort;
 	const inspect = debugPort ? ` --inspect=${debugPort}` : '';
 	const project = `src/test/${CONST_TS_CONFIG}`;
-	return `export TS_NODE_PROJECT='${project}' && ${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-concurrency=1${inspect}${namePattern} ${files.join(' ')}`;
+	// ts-mocha skips the typecheck unless TS_TYPE_CHECK is set. noCheck keeps the compiler emit
+	// (CJS named imports still resolve) and does not fail the file on type errors.
+	// Firebase wraps this command in double quotes, so the JSON quotes have to be escaped there.
+	const compilerOptions = embedInDoubleQuotes ? `'{\\"noCheck\\":true}'` : `'{"noCheck":true}'`;
+	const skipCheck = process.env.TS_TYPE_CHECK ? '' : `export TS_NODE_COMPILER_OPTIONS=${compilerOptions} && `;
+	return `export TS_NODE_PROJECT='${project}' && ${skipCheck}${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-concurrency=1${inspect}${namePattern} ${files.join(' ')}`;
 }
 
 const TestsCommandComposer: Record<TestType, (config: Unit_TypescriptLib_Config, runtimeContext: ProjectUnit_RuntimeContext) => Promise<string>> = {
@@ -117,7 +217,7 @@ const TestsCommandComposer: Record<TestType, (config: Unit_TypescriptLib_Config,
 		const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
 
 		if (usesNodeTestRunner(config)) {
-			const nodeCommand = nodeTestCommand(files, runtimeContext);
+			const nodeCommand = nodeTestCommand(files, runtimeContext, true);
 			const packageFirebase = resolve(config.fullPath, 'node_modules/.bin/firebase');
 			const firebase = existsSync(packageFirebase) ? packageFirebase : resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/firebase');
 			return `${firebase} emulators:exec "${nodeCommand}"`;

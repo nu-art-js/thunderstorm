@@ -23,7 +23,7 @@ export type UnitConfigJSON_Node = UnitConfigJSON_Base & {
 	customESLintConfig?: boolean
 	customTSConfig?: boolean
 	hasSelfHotReload?: boolean
-	/** Absent means Mocha. `node` runs node:test, one process per file. */
+	/** Absent means Node's test runner. `mocha` keeps ts-mocha. */
 	testRunner?: 'mocha' | 'node'
 };
 
