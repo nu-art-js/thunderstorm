@@ -9,6 +9,7 @@ import {
 	Minute,
 	ThisShouldNotHappenException,
 	TypedMap,
+	mimeMediaType,
 } from '@nu-art/ts-common';
 import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
 import {ApiHandler} from '@nu-art/http-server';
@@ -157,7 +158,9 @@ export class ModuleBE_FileUpload_Class
 		}
 
 		if (validationConfig.allowedMimeTypes?.length) {
-			if (!validationConfig.allowedMimeTypes.includes(asset.mimeType))
+			const declared = mimeMediaType(asset.mimeType);
+			const allowed = validationConfig.allowedMimeTypes.some(entry => mimeMediaType(entry) === declared);
+			if (!allowed)
 				return this.failAsset(asset, `MIME type ${asset.mimeType} not in allowed list: ${validationConfig.allowedMimeTypes.join(', ')}`);
 		}
 
@@ -173,7 +176,7 @@ export class ModuleBE_FileUpload_Class
 		} else {
 			const fileType = await fileTypeFromBuffer(fileBuffer);
 			if (fileType) {
-				if (fileType.mime !== asset.mimeType) {
+				if (mimeMediaType(fileType.mime) !== mimeMediaType(asset.mimeType)) {
 					this.logWarning(`Declared MIME (${asset.mimeType}) differs from detected (${fileType.mime})`);
 					return this.failAsset(asset, `Declared MIME type (${asset.mimeType}) does not match detected type (${fileType.mime})`);
 				}
