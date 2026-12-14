@@ -71,10 +71,31 @@ const defaultTestPatterns: Record<TestType, string> = {
 	playwright: '**/*.test.playwright.ts'
 };
 const CONST_ESM_PREFIX = 'export NODE_OPTIONS=\'--import data:text/javascript,import%20%7B%20register%20%7D%20from%20%22node%3Amodule%22%3B%20import%20%7B%20pathToFileURL%20%7D%20from%20%22node%3Aurl%22%3B%20register%28%22ts-node%2Fesm%22%2C%20pathToFileURL%28%22.%2F%22%29%29%3B\'';
+const NodeTestGlobals = 'data:text/javascript,' + encodeURIComponent(
+	`import {after, afterEach, before, beforeEach, describe, it} from 'node:test'; Object.assign(globalThis, {describe, it, before, after, beforeEach, afterEach});`
+).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+
+function usesNodeTestRunner(config: Unit_TypescriptLib_Config): boolean {
+	return config.packageJson.unitConfig?.testRunner === 'node';
+}
+
+/** One Node test process per file. Concurrency stays 1 so a package shares one emulator and one Mongo container. */
+function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext): string {
+	const testCases = runtimeContext.runtimeParams.testCases;
+	const namePattern = testCases?.length ? ` --test-name-pattern '${testCases.join('|')}'` : '';
+	const debugPort = runtimeContext.runtimeParams.testDebugPort;
+	const inspect = debugPort ? ` --inspect=${debugPort}` : '';
+	const project = `src/test/${CONST_TS_CONFIG}`;
+	return `export TS_NODE_PROJECT='${project}' && ${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-concurrency=1${inspect}${namePattern} ${files.join(' ')}`;
+}
+
 const TestsCommandComposer: Record<TestType, (config: Unit_TypescriptLib_Config, runtimeContext: ProjectUnit_RuntimeContext) => Promise<string>> = {
 	pure: async (config, runtimeContext) => {
-		const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
 		const files = runtimeContext.runtimeParams.testFiles ?? [`src/test/${defaultTestPatterns.pure}`].map(file => `'${file}'`);
+		if (usesNodeTestRunner(config))
+			return nodeTestCommand(files, runtimeContext);
+
+		const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
 		const testCases = runtimeContext.runtimeParams.testCases;
 		const cli_testFiles = ` ${files.join(' ')}`;
 		const cli_testCases = testCases ? ` --grep '${testCases.join('|')}'` : '';
@@ -86,7 +107,6 @@ const TestsCommandComposer: Record<TestType, (config: Unit_TypescriptLib_Config,
 		return `${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
 	},
 	firebase: async (config, runtimeContext) => {
-		const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
 		const files = runtimeContext.runtimeParams.testFiles ?? [`src/test/${defaultTestPatterns.firebase}`].map(file => `'${file}'`);
 		const testCases = runtimeContext.runtimeParams.testCases;
 		const cli_testFiles = ` ${files.join(' ')}`;
@@ -95,6 +115,15 @@ const TestsCommandComposer: Record<TestType, (config: Unit_TypescriptLib_Config,
 
 		const debugPort = runtimeContext.runtimeParams.testDebugPort;
 		const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
+
+		if (usesNodeTestRunner(config)) {
+			const nodeCommand = nodeTestCommand(files, runtimeContext);
+			const packageFirebase = resolve(config.fullPath, 'node_modules/.bin/firebase');
+			const firebase = existsSync(packageFirebase) ? packageFirebase : resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/firebase');
+			return `${firebase} emulators:exec "${nodeCommand}"`;
+		}
+
+		const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
 
 		// const pah = 'ts-mocha  --timeout 0 --inspect=8107 --watch-files \'src/test/**/*.test.ts\' src/test/**/*.test.ts';
 
