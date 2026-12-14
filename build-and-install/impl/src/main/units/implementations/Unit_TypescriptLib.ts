@@ -219,7 +219,7 @@ function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeCon
 	// Firebase wraps this command in double quotes, so the JSON quotes have to be escaped there.
 	const compilerOptions = embedInDoubleQuotes ? `'{\\"noCheck\\":true}'` : `'{"noCheck":true}'`;
 	const skipCheck = process.env.TS_TYPE_CHECK ? '' : `export TS_NODE_COMPILER_OPTIONS=${compilerOptions} && `;
-	return `export TS_NODE_PROJECT='${project}' && ${skipCheck}${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-isolation=process${concFlag}${inspect}${namePattern} ${files.join(' ')}`;
+	return `export TS_NODE_PROJECT='${project}' && ${skipCheck}${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-isolation=process --test-force-exit${concFlag}${inspect}${namePattern} ${files.join(' ')}`;
 }
 
 function mochaTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext): string {

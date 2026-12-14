@@ -19,6 +19,7 @@ import {ModuleBE_OAuthTokenDB} from './ModuleBE_OAuthTokenDB.js';
 import {MemKey_AccountId, MemKey_DB_Session, ModuleBE_SessionDB} from '@nu-art/user-account-backend';
 import {MemKey_OAuthClientId} from './ModuleBE_OAuthClientSessionData.js';
 import {HttpCodes} from '@nu-art/api-types';
+import {trackBackground} from '@nu-art/db-api-backend';
 
 type Config = {
 	issuer: string;
@@ -110,6 +111,7 @@ export class ModuleBE_OAuthServer_Class
 			this.logWarningBold('OAuth server issuer and baseUrl must be configured. Using empty defaults.');
 
 		this.keysReady = this.loadOrCreateSigningKey();
+		trackBackground(this.keysReady);
 	}
 
 	private loadOrCreateSigningKey(): Promise<void> {

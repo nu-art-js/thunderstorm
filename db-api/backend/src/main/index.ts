@@ -20,6 +20,7 @@
 
 export type {BaseDBDefBE, BaseDBDefBE_Dependency, DBApiBEConfigShape, PostWriteProcessingDataShape, PreWriteInterceptor, PostWriteInterceptor, QueryInterceptor, PreDeleteInterceptor} from './backend-types.js';
 export type {CrudJoinHopSpec, CrudJoinQuerySpec, CrudJoinRow} from './join-query-types.js';
+export {drainBackground, trackBackground} from './background-work.js';
 export {ModuleBE_BaseDB, BaseDBApiConfig, DBApiConfig, RuntimeBE_ModulesDB, UpgradeWriteAttempts} from './ModuleBE_BaseDB.js';
 export type {CollectionUpgradeReport} from './ModuleBE_BaseDB.js';
 export {migrateCollection} from './migrate-collection.js';
