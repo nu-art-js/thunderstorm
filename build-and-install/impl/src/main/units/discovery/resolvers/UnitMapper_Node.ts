@@ -4,7 +4,6 @@ import {
 	RelativePath,
 	tsValidateBoolean,
 	tsValidateOptionalAnyString,
-	tsValidateValue,
 	tsValidateResult,
 	TypeValidator,
 	ValidatorTypeResolver
@@ -23,8 +22,6 @@ export type UnitConfigJSON_Node = UnitConfigJSON_Base & {
 	customESLintConfig?: boolean
 	customTSConfig?: boolean
 	hasSelfHotReload?: boolean
-	/** Absent means Node's test runner. `mocha` keeps ts-mocha. */
-	testRunner?: 'mocha' | 'node'
 };
 
 export function resolvePackageOutputDir(packageJson: {unitConfig?: {output?: string}, publishConfig?: {directory?: string}}): string | undefined {
@@ -52,7 +49,6 @@ export abstract class UnitMapper_Node<
 		customESLintConfig: tsValidateBoolean(false),
 		customTSConfig: tsValidateBoolean(false),
 		hasSelfHotReload: tsValidateBoolean(false),
-		testRunner: tsValidateValue(['mocha', 'node'], false),
 	};
 
 	protected constructor(validator: TypeValidator<ConfigJSON>) {

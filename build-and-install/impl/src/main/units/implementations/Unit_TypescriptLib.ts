@@ -70,6 +70,23 @@ const defaultTestPatterns: Record<TestType, string> = {
 	mobile: '**/*.test.mobile.ts',
 	playwright: '**/*.test.playwright.ts'
 };
+/** Node process isolation — opt-in by filename, not a -tt type. Mocha stays the default. */
+const nodeTestPatterns: Partial<Record<TestType, string>> = {
+	pure: '**/*.test.node.ts',
+	firebase: '**/*.test.firebase.node.ts',
+};
+
+function isNodeTestFile(file: string): boolean {
+	const base = file.replace(/^['"]|['"]$/g, '');
+	return base.endsWith('.test.node.ts') || base.endsWith('.test.firebase.node.ts');
+}
+
+async function globQuotedTestFiles(config: Unit_TypescriptLib_Config, pattern: string): Promise<string[]> {
+	const files: string[] = [];
+	for await (const file of glob(resolve(config.fullPath, 'src/test', pattern), {}))
+		files.push(`'${path.relative(config.fullPath, file)}'`);
+	return files;
+}
 const CONST_ESM_PREFIX = 'export NODE_OPTIONS=\'--import data:text/javascript,import%20%7B%20register%20%7D%20from%20%22node%3Amodule%22%3B%20import%20%7B%20pathToFileURL%20%7D%20from%20%22node%3Aurl%22%3B%20register%28%22ts-node%2Fesm%22%2C%20pathToFileURL%28%22.%2F%22%29%29%3B\'';
 const NodeTestGlobals = 'data:text/javascript,' + encodeURIComponent([
 	'import {after, afterEach, before, beforeEach, describe, it} from "node:test";',
@@ -187,10 +204,6 @@ const NodeTestGlobals = 'data:text/javascript,' + encodeURIComponent([
 	'});',
 ].join('\n')).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
 
-function usesNodeTestRunner(config: Unit_TypescriptLib_Config): boolean {
-	return config.packageJson.unitConfig?.testRunner !== 'mocha';
-}
-
 /** One Node test process per file. Each child hashes the file into GCLOUD_PROJECT and Mongo db names so files can share one emulator. */
 function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext, embedInDoubleQuotes = false): string {
 	const testCases = runtimeContext.runtimeParams.testCases;
@@ -209,49 +222,61 @@ function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeCon
 	return `export TS_NODE_PROJECT='${project}' && ${skipCheck}${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-isolation=process${concFlag}${inspect}${namePattern} ${files.join(' ')}`;
 }
 
+function mochaTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext): string {
+	const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
+	const testCases = runtimeContext.runtimeParams.testCases;
+	const cli_testFiles = ` ${files.join(' ')}`;
+	const cli_testCases = testCases ? ` --grep '${testCases.join('|')}'` : '';
+	const cli_watchFiles = files.map(file => `-watch-files ${file}`).join(' ');
+	const debugPort = runtimeContext.runtimeParams.testDebugPort;
+	const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
+	return `${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
+}
+
+async function splitTestFiles(config: Unit_TypescriptLib_Config, runtimeContext: ProjectUnit_RuntimeContext, testType: TestType): Promise<{
+	mochaFiles: string[];
+	nodeFiles: string[];
+}> {
+	const explicit = runtimeContext.runtimeParams.testFiles?.map(file => file.startsWith('\'') ? file : `'${file}'`);
+	if (explicit?.length)
+		return {
+			mochaFiles: explicit.filter(file => !isNodeTestFile(file)),
+			nodeFiles: explicit.filter(isNodeTestFile),
+		};
+
+	const mochaFiles = await globQuotedTestFiles(config, defaultTestPatterns[testType]);
+	const nodePattern = nodeTestPatterns[testType];
+	const nodeFiles = nodePattern ? await globQuotedTestFiles(config, nodePattern) : [];
+	return {mochaFiles, nodeFiles};
+}
+
+function joinTestCommands(parts: string[]): string {
+	if (!parts.length)
+		throw new BadImplementationException('No mocha or Node test files to run');
+	return parts.join(' && ');
+}
+
 const TestsCommandComposer: Record<TestType, (config: Unit_TypescriptLib_Config, runtimeContext: ProjectUnit_RuntimeContext) => Promise<string>> = {
 	pure: async (config, runtimeContext) => {
-		const files = runtimeContext.runtimeParams.testFiles ?? [`src/test/${defaultTestPatterns.pure}`].map(file => `'${file}'`);
-		if (usesNodeTestRunner(config))
-			return nodeTestCommand(files, runtimeContext);
-
-		const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
-		const testCases = runtimeContext.runtimeParams.testCases;
-		const cli_testFiles = ` ${files.join(' ')}`;
-		const cli_testCases = testCases ? ` --grep '${testCases.join('|')}'` : '';
-		const cli_watchFiles = files.map(file => `-watch-files ${file}`).join(' ');
-
-		const debugPort = runtimeContext.runtimeParams.testDebugPort;
-		const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
-
-		return `${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
+		const {mochaFiles, nodeFiles} = await splitTestFiles(config, runtimeContext, 'pure');
+		const parts: string[] = [];
+		if (mochaFiles.length)
+			parts.push(mochaTestCommand(mochaFiles, runtimeContext));
+		if (nodeFiles.length)
+			parts.push(nodeTestCommand(nodeFiles, runtimeContext));
+		return joinTestCommands(parts);
 	},
 	firebase: async (config, runtimeContext) => {
-		const files = runtimeContext.runtimeParams.testFiles ?? [`src/test/${defaultTestPatterns.firebase}`].map(file => `'${file}'`);
-		const testCases = runtimeContext.runtimeParams.testCases;
-		const cli_testFiles = ` ${files.join(' ')}`;
-		const cli_testCases = testCases ? ` --grep '${testCases.join('|')}'` : '';
-		const cli_watchFiles = files.map(file => `-watch-files ${file}`).join(' ');
-
-		const debugPort = runtimeContext.runtimeParams.testDebugPort;
-		const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
-
-		if (usesNodeTestRunner(config)) {
-			const nodeCommand = nodeTestCommand(files, runtimeContext, true);
-			const packageFirebase = resolve(config.fullPath, 'node_modules/.bin/firebase');
-			const firebase = existsSync(packageFirebase) ? packageFirebase : resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/firebase');
-			return `${firebase} emulators:exec "${nodeCommand}"`;
-		}
-
-		const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
-
-		// const pah = 'ts-mocha  --timeout 0 --inspect=8107 --watch-files \'src/test/**/*.test.ts\' src/test/**/*.test.ts';
-
-		const functionContextCommand = `${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
-		// Same resolution as npmCommand(): the unit's own CLI first, then the workspace one (not a global firebase on PATH)
+		const {mochaFiles, nodeFiles} = await splitTestFiles(config, runtimeContext, 'firebase');
+		const parts: string[] = [];
+		if (mochaFiles.length)
+			parts.push(mochaTestCommand(mochaFiles, runtimeContext));
+		if (nodeFiles.length)
+			parts.push(nodeTestCommand(nodeFiles, runtimeContext, true));
+		const inner = joinTestCommands(parts);
 		const packageFirebase = resolve(config.fullPath, 'node_modules/.bin/firebase');
 		const firebase = existsSync(packageFirebase) ? packageFirebase : resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/firebase');
-		return `${firebase} emulators:exec "${functionContextCommand}"`;
+		return `${firebase} emulators:exec "${inner}"`;
 	},
 	ui: async () => {
 		throw new NotImplementedYetException('UI tests not implemented yet');
@@ -515,10 +540,13 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 			}
 
 			const pattern = `${resolve(testsFolder, defaultTestPatterns[testType])}`;
-			const fileIterator = glob(pattern, {});
 			const files = [];
-			for await (const file of fileIterator)
+			for await (const file of glob(pattern, {}))
 				files.push(file);
+			const nodePatternRel = nodeTestPatterns[testType];
+			if (nodePatternRel)
+				for await (const file of glob(`${resolve(testsFolder, nodePatternRel)}`, {}))
+					files.push(file);
 
 			if (files.length === 0) {
 				this.logDebug(`No tests found for test type: ${testType} using pattern: ${pattern}`);
