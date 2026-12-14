@@ -132,6 +132,11 @@ export class CommandoInteractive
 		return this.shell.killSubprocess(pid, signal);
 	}
 
+	/** True when the pid exists. Signal 0 does not kill it. */
+	isAlive(pid: number): boolean {
+		return this.shell.isAlive(pid);
+	}
+
 	/**
 	 * Waits for a log entry that matches a specified pattern, then executes a callback.
 	 * @param {string | RegExp} filter - The pattern to match in log entries.

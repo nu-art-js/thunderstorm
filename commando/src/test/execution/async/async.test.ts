@@ -5,6 +5,7 @@ import {Commando_Basic, CommandoInteractive, ShellLogProcessor, SimpleTestComman
 import {ExpectedResult, Result_Raw, TestResult_CommandoOutput} from '../cases.js';
 import {BadImplementationException, sleep, ThisShouldNotHappenException} from '@nu-art/ts-common';
 import {___dirname} from '@nu-art/ts-common/esm';
+import {spawn} from 'node:child_process';
 
 const dirname = ___dirname(import.meta.url);
 type Input = (commando: SimpleTestCommando, pidListener: (pid: number, signal: NodeJS.Signals) => Promise<void>) => (number | void);
@@ -190,18 +191,22 @@ describe('Commando - Async Execution', () => {
 	}, testValidator)).timeout(5000);
 
 	it('Run file async with small sleeps, and kill wrong process', runTestCase({
-		// this one is a problem, there is no way to tell whether this process even existed or stopped running.. not sure how to test this
 		description: 'Run file async with small sleeps, and kill wrong process',
 		input: (commando, pidListener) => {
-			commando.appendAsync(`bash ${dirname}/sleep-script-2s.sh`, async pid => {
-					await sleep(1000);
-					await pidListener(pid + 1, 'SIGTERM');
+			commando.appendAsync(`bash ${dirname}/sleep-script-2s.sh`, async () => {
+					const ghost = spawn('true');
+					const deadPid = await new Promise<number>((resolve, reject) => {
+						ghost.once('exit', () => resolve(ghost.pid!));
+						ghost.once('error', reject);
+					});
+					if (commando.isAlive(deadPid))
+						throw new ThisShouldNotHappenException(`pid ${deadPid} still alive after exit`);
+					await pidListener(deadPid, 'SIGTERM');
 				}
 			);
 		},
 		result: {
 			out: 'Start\nEnd',
-			err: /Terminated/
 		},
 	}, testValidator)).timeout(5000);
 
