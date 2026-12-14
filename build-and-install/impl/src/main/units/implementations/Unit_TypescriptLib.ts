@@ -73,6 +73,23 @@ const defaultTestPatterns: Record<TestType, string> = {
 const CONST_ESM_PREFIX = 'export NODE_OPTIONS=\'--import data:text/javascript,import%20%7B%20register%20%7D%20from%20%22node%3Amodule%22%3B%20import%20%7B%20pathToFileURL%20%7D%20from%20%22node%3Aurl%22%3B%20register%28%22ts-node%2Fesm%22%2C%20pathToFileURL%28%22.%2F%22%29%29%3B\'';
 const NodeTestGlobals = 'data:text/javascript,' + encodeURIComponent([
 	'import {after, afterEach, before, beforeEach, describe, it} from "node:test";',
+	'function isolationId() {',
+	'  const file = process.argv.find((a) => a.includes(".test.")) || ("pid" + process.pid);',
+	'  let h = 2166136261;',
+	'  for (let i = 0; i < file.length; i++) h = Math.imul(h ^ file.charCodeAt(i), 16777619);',
+	'  return "t" + (h >>> 0).toString(16);',
+	'}',
+	'const iso = isolationId();',
+	'process.env.TS_TEST_ISOLATION_ID = iso;',
+	'process.env.GCLOUD_PROJECT = iso;',
+	'process.env.GOOGLE_CLOUD_PROJECT = iso;',
+	'if (process.env.FIREBASE_CONFIG) {',
+	'  try {',
+	'    const cfg = JSON.parse(process.env.FIREBASE_CONFIG);',
+	'    cfg.projectId = iso;',
+	'    process.env.FIREBASE_CONFIG = JSON.stringify(cfg);',
+	'  } catch (e) {}',
+	'}',
 	'const suiteBoxes = [{ms: 0}];',
 	'function currentBox() { return suiteBoxes[suiteBoxes.length - 1]; }',
 	'function limitOf(own, suite) { return own.ms == null ? suite.ms : own.ms; }',
@@ -174,19 +191,22 @@ function usesNodeTestRunner(config: Unit_TypescriptLib_Config): boolean {
 	return config.packageJson.unitConfig?.testRunner !== 'mocha';
 }
 
-/** One Node test process per file. Concurrency stays 1 so a package shares one emulator and one Mongo container. */
+/** One Node test process per file. Each child hashes the file into GCLOUD_PROJECT and Mongo db names so files can share one emulator. */
 function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext, embedInDoubleQuotes = false): string {
 	const testCases = runtimeContext.runtimeParams.testCases;
 	const namePattern = testCases?.length ? ` --test-name-pattern '${testCases.join('|')}'` : '';
 	const debugPort = runtimeContext.runtimeParams.testDebugPort;
 	const inspect = debugPort ? ` --inspect=${debugPort}` : '';
 	const project = `src/test/${CONST_TS_CONFIG}`;
+	// Debugger pins one inspect port; firebase files share one emulator so cap them at 4.
+	const concurrency = debugPort ? 1 : embedInDoubleQuotes ? 4 : undefined;
+	const concFlag = concurrency ? ` --test-concurrency=${concurrency}` : '';
 	// ts-mocha skips the typecheck unless TS_TYPE_CHECK is set. noCheck keeps the compiler emit
 	// (CJS named imports still resolve) and does not fail the file on type errors.
 	// Firebase wraps this command in double quotes, so the JSON quotes have to be escaped there.
 	const compilerOptions = embedInDoubleQuotes ? `'{\\"noCheck\\":true}'` : `'{"noCheck":true}'`;
 	const skipCheck = process.env.TS_TYPE_CHECK ? '' : `export TS_NODE_COMPILER_OPTIONS=${compilerOptions} && `;
-	return `export TS_NODE_PROJECT='${project}' && ${skipCheck}${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-concurrency=1${inspect}${namePattern} ${files.join(' ')}`;
+	return `export TS_NODE_PROJECT='${project}' && ${skipCheck}${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-isolation=process${concFlag}${inspect}${namePattern} ${files.join(' ')}`;
 }
 
 const TestsCommandComposer: Record<TestType, (config: Unit_TypescriptLib_Config, runtimeContext: ProjectUnit_RuntimeContext) => Promise<string>> = {

@@ -31,14 +31,18 @@ export class StormTest {
 
 	constructor(config: StormTestConfig) {
 		this.testConfig = config;
-		const database = config.databaseName ?? `demo-test`;
+		const database = config.databaseName
+			?? process.env.TS_TEST_ISOLATION_ID
+			?? `t${generateHex(8)}`;
+		const rtdbHost = (process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? 'localhost:8102').replace(/^https?:\/\//, '');
 		this.firebaseConfig = {
-			project_id: generateHex(4),
-			databaseURL: `http://localhost:8102/?ns=${database}`,
+			project_id: database,
+			databaseURL: `http://${rtdbHost}/?ns=${database}`,
 			isEmulator: true
 		};
 		process.env.FUNCTIONS_EMULATOR = 'true';
 		process.env.GCLOUD_PROJECT = database;
+		process.env.GOOGLE_CLOUD_PROJECT = database;
 		ModuleBE_Auth.setDefaultConfig({auth: {[FIREBASE_DEFAULT_PROJECT_ID]: this.firebaseConfig}});
 	}
 

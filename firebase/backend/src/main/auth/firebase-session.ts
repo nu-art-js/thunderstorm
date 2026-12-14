@@ -25,6 +25,7 @@ import {StorageWrapperBE} from '../storage/StorageWrapperBE.js';
 import {PushMessagesWrapperBE} from '../push/PushMessagesWrapperBE.js';
 import {App} from 'firebase-admin/app';
 import {MongoWrapperBE} from '../mongo/MongoWrapperBE.js';
+import {qualifyTestMongoDbName} from '../mongo/test-isolation.js';
 import {FirebaseConfig} from '@nu-art/firebase-shared';
 import {MongoClient} from 'mongodb';
 import {LazyMongoConnection} from '../LazyMongoConnection.js';
@@ -196,6 +197,9 @@ export abstract class FirebaseSession<Config>
 
 	private createMongoClient(url: string): MongoClient {
 		const client = new MongoClient(url, {monitorCommands: true, serverMonitoringMode: 'poll'});
+		const originalDb = client.db.bind(client);
+		client.db = ((name?: string, options?: Parameters<MongoClient['db']>[1]) =>
+			originalDb(qualifyTestMongoDbName(name ?? 'test'), options)) as MongoClient['db'];
 		this.mongoLazy?.remember(client);
 		this.watchClient(client);
 		this.logInfo('Creating MongoClient');
