@@ -52,29 +52,28 @@ describe('ts-messaging topic account membership and text limit', () => {
 			const {topic, message} = await asAccount(creator, async () => {
 				const createdTopic = await createTopicForTest();
 				await ModuleBE_MessagingAccess.addAccountToTopic(createdTopic._id, guest._id);
-				await ModuleBE_Permissions.recomputePermissionsForUsers([guest._id]);
-				expect(await membersOf(createdTopic._id, 'readers', guest._id)).to.equal(true);
-				expect(await membersOf(createdTopic._id, 'writers', guest._id)).to.equal(true);
-
 				const createdMessage = await ModuleBE_MessageDB.create.item({
 					topicId: createdTopic._id,
 					text: 'visible to guest after add',
 				});
-
-				await asAccount(guest, async () => {
-					const read = await ModuleBE_MessageDB.query.unique(createdMessage._id);
-					expect(read?._id).to.equal(createdMessage._id);
-					await ModuleBE_MessageDB.create.item({
-						topicId: createdTopic._id,
-						text: 'guest post after add',
-					});
-				});
-
-				await ModuleBE_MessagingAccess.removeAccountFromTopic(createdTopic._id, guest._id);
-				await ModuleBE_Permissions.recomputePermissionsForUsers([guest._id]);
-
 				return {topic: createdTopic, message: createdMessage};
 			});
+
+			await ModuleBE_Permissions.recomputePermissionsForUsers([guest._id]);
+			expect(await membersOf(topic._id, 'readers', guest._id)).to.equal(true);
+			expect(await membersOf(topic._id, 'writers', guest._id)).to.equal(true);
+
+			await asAccount(guest, async () => {
+				const read = await ModuleBE_MessageDB.query.unique(message._id);
+				expect(read?._id).to.equal(message._id);
+				await ModuleBE_MessageDB.create.item({
+					topicId: topic._id,
+					text: 'guest post after add',
+				});
+			});
+
+			await asAccount(creator, () => ModuleBE_MessagingAccess.removeAccountFromTopic(topic._id, guest._id));
+			await ModuleBE_Permissions.recomputePermissionsForUsers([guest._id]);
 
 			const stillThere = await asAccount(creator, () => ModuleBE_MessageDB.query.unique(message._id));
 			expect(stillThere?._id).to.equal(message._id);
