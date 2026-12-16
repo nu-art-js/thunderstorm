@@ -4,7 +4,7 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-import {BadImplementationException, filterDuplicates, Module, UniqueId} from '@nu-art/ts-common';
+import {BadImplementationException, exists, filterDuplicates, Module, UniqueId, tsValidateNumber} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
 import type {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
@@ -26,7 +26,13 @@ import {
 } from '@nu-art/permissions-backend';
 import {MemKey_AccountId} from '@nu-art/user-account-backend';
 import type {DB_Account} from '@nu-art/user-account-shared';
-import {MessagingAdminGroupId, parseMessageMentionIds, type DatabaseDef_Message, type DatabaseDef_Topic} from '@nu-art/ts-messaging-shared';
+import {
+	DefaultMaxMessageTextLength,
+	MessagingAdminGroupId,
+	parseMessageMentionIds,
+	type DatabaseDef_Message,
+	type DatabaseDef_Topic,
+} from '@nu-art/ts-messaging-shared';
 
 /** The owner of an anchor supplies the topic's groups. A task conversation passes the scope's tasks groups. */
 export type TopicAccessResolver = (
@@ -46,11 +52,21 @@ function resolveCallerAccessIds(scopedDict: ScopedAccessIds): UniqueId[] {
 }
 
 
+type MessagingAccessConfig = {
+	maxMessageTextLength: number;
+};
+
 export class ModuleBE_MessagingAccess_Class
-	extends Module {
+	extends Module<MessagingAccessConfig> {
 
 	private topicDB?: ModuleBE_BaseDB<DatabaseDef_Topic>;
 	private readonly topicAccessByAnchor = new Map<string, TopicAccessResolver>();
+
+	constructor() {
+		super();
+		this.setDefaultConfig({maxMessageTextLength: DefaultMaxMessageTextLength});
+		this.setConfigValidator({maxMessageTextLength: tsValidateNumber()});
+	}
 
 	/**
 	 * Keep the owner's groups and mint none.
@@ -107,6 +123,9 @@ export class ModuleBE_MessagingAccess_Class
 	}
 
 	private async onMessageWrite(dbItem: DatabaseDef_Message['uiType'], original: DatabaseDef_Message['dbType']): Promise<void> {
+		if (exists(dbItem.text))
+			this.assertMessageTextLength(dbItem.text);
+
 		const topicId = dbItem.topicId ?? original?.topicId;
 		const topic = await this.loadTopicUnmanipulated(topicId);
 		const callerIds = resolveCallerAccessIds(MemKey_UserAccessIds.get());
@@ -199,6 +218,7 @@ export class ModuleBE_MessagingAccess_Class
 		return accountIds;
 	}
 
+	/** Adds the account to the topic readers and writers entity groups. The caller checks permission. */
 	async addAccountToTopic(topicId: UniqueId, accountId: UniqueId): Promise<void> {
 		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(accountId);
 		await ModuleBE_Permissions.runAsSystemContext([], async () => {
@@ -207,6 +227,24 @@ export class ModuleBE_MessagingAccess_Class
 				await this.addMemberGroupToAccessGroup(groupId, personalGroupId);
 			}
 		});
+	}
+
+	/** Removes the account from the topic readers and writers entity groups. The caller checks permission. */
+	async removeAccountFromTopic(topicId: UniqueId, accountId: UniqueId): Promise<void> {
+		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(accountId);
+		await ModuleBE_Permissions.runAsSystemContext([], async () => {
+			for (const accessKey of TopicEntityAccessKeys) {
+				const groupId = deriveEntityGroupId(topicId, accessKey);
+				await this.removeMemberGroupFromAccessGroup(groupId, personalGroupId);
+			}
+		});
+	}
+
+	private assertMessageTextLength(text: string): void {
+		const limit = this.config.maxMessageTextLength;
+		const length = text.length;
+		if (length > limit)
+			throw HttpCodes._4XX.BAD_REQUEST(`Message text length ${length} exceeds limit ${limit}`);
 	}
 
 	private async mintTopicGroups(topicId: UniqueId): Promise<void> {
@@ -256,6 +294,18 @@ export class ModuleBE_MessagingAccess_Class
 			return;
 
 		group.members.push(memberGroupId);
+		await ModuleBE_AccessGroupDB.set.item(group);
+	}
+
+	private async removeMemberGroupFromAccessGroup(
+		groupId: DatabaseDef_AccessGroup['id'],
+		memberGroupId: DatabaseDef_AccessGroup['id'],
+	): Promise<void> {
+		const group = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(groupId);
+		if (!group || !group.members.includes(memberGroupId))
+			return;
+
+		group.members = group.members.filter(id => id !== memberGroupId);
 		await ModuleBE_AccessGroupDB.set.item(group);
 	}
 
