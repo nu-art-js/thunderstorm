@@ -8,7 +8,7 @@ import {asOptionalArray, exists} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {ModuleBE_BaseDB, PostWriteProcessingDataShape} from '@nu-art/db-api-backend';
 import {CollectionActionType} from '@nu-art/firebase-backend';
-import {ModuleBE_Permissions} from '@nu-art/permissions-backend';
+import {ModuleBE_Permissions, withDocumentAccessBypass} from '@nu-art/permissions-backend';
 import {
 	DatabaseDef_MessageReaction,
 	DBDef_MessageReaction,
@@ -107,14 +107,14 @@ export class ModuleBE_MessageReactionDB_Class
 		if (messageIds.length === 0)
 			return;
 
-		await ModuleBE_Permissions.runAsSystemContext([], async () => {
+		await ModuleBE_Permissions.runAsSystemContext([], () => withDocumentAccessBypass(async () => {
 			// @ts-ignore — Mongo $in on messageId
 			const reactions = await this.query.unManipulatedQuery({where: {messageId: {$in: messageIds}}});
 			if (reactions.length === 0)
 				return;
 
 			await this.delete.all(reactions.map(reaction => reaction._id));
-		});
+		}));
 	}
 }
 
