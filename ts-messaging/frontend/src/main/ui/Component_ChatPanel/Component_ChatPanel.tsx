@@ -1,3 +1,9 @@
+/*
+ * @nu-art/ts-messaging-frontend - Chat panel that lists a topic and its reactions
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
+ * Licensed under the Apache License, Version 2.0
+ */
+
 import {ComponentSync} from '@nu-art/thunder-widgets';
 import type {DB_Message} from '@nu-art/ts-messaging-shared';
 import type {UniqueId} from '@nu-art/ts-common';
@@ -93,9 +99,12 @@ export class Component_ChatPanel
 			return;
 
 		const payload = {messageId, topicId: message.topicId, emoji};
-		if (viewerSelected)
-			await ModuleFE_MessageReaction.removeReaction(payload);
-		else
+		if (viewerSelected) {
+			if (!this.props.viewerAccountId)
+				return;
+
+			await ModuleFE_MessageReaction.removeReaction(payload, this.props.viewerAccountId);
+		} else
 			await ModuleFE_MessageReaction.addReaction(payload);
 	};
 
