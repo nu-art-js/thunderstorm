@@ -1,5 +1,6 @@
 export * from './module-pack.js';
 export * from './ModuleFE_Message.js';
+export * from './ModuleFE_MessageReaction.js';
 export * from './ModuleFE_Topic.js';
 export * from './ui/Component_ChatPanel/Component_ChatPanel.js';
 export * from './ui/Component_MessageList/Component_MessageList.js';

@@ -1,12 +1,21 @@
 import {Button, ComponentSync} from '@nu-art/thunder-widgets';
 import type {UniqueId} from '@nu-art/ts-common';
-import type {DB_Message} from '@nu-art/ts-messaging-shared';
+import type {DB_Message, DB_MessageReaction} from '@nu-art/ts-messaging-shared';
 import './Component_MessageBubble.scss';
 
 export type ResolveSenderLabel = (accountId: string) => string;
 
+type ReactionGroup = {
+	emoji: string;
+	count: number;
+	viewerSelected: boolean;
+};
+
 type Props = {
 	message: DB_Message;
+	reactions?: DB_MessageReaction[];
+	onToggleReaction?: (messageId: string, emoji: string, viewerSelected: boolean) => void | Promise<void>;
+	quickReactionEmojis?: string[];
 	onReplyClick?: (messageId: string) => void;
 	resolveSenderLabel?: ResolveSenderLabel;
 	viewerAccountId?: UniqueId;
@@ -25,8 +34,30 @@ export class Component_MessageBubble
 		this.props.onReplyClick?.(this.props.message._id);
 	};
 
+	private groupReactions(reactions: DB_MessageReaction[] | undefined, viewerAccountId?: UniqueId): ReactionGroup[] {
+		if (!reactions?.length)
+			return [];
+
+		const byEmoji = new Map<string, ReactionGroup>();
+		for (const reaction of reactions) {
+			const existing = byEmoji.get(reaction.emoji) ?? {emoji: reaction.emoji, count: 0, viewerSelected: false};
+			existing.count += 1;
+			if (viewerAccountId && reaction._auditorId === viewerAccountId)
+				existing.viewerSelected = true;
+			byEmoji.set(reaction.emoji, existing);
+		}
+
+		return [...byEmoji.values()];
+	}
+
+	private readonly onReactionChip = (emoji: string, viewerSelected: boolean) => () => {
+		void this.props.onToggleReaction?.(this.props.message._id, emoji, viewerSelected);
+	};
+
 	render() {
-		const {message, resolveSenderLabel, viewerAccountId} = this.props;
+		const {message, reactions, quickReactionEmojis, resolveSenderLabel, viewerAccountId} = this.props;
+		const reactionGroups = this.groupReactions(reactions, viewerAccountId);
+		const quickEmojis = quickReactionEmojis ?? [];
 		const mine = !!viewerAccountId && message._auditorId === viewerAccountId;
 		const sender = resolveSenderLabel?.(message._auditorId) ?? message._auditorId;
 		const timestamp = message.__created
@@ -47,6 +78,33 @@ export class Component_MessageBubble
 						<div className="ts-messaging__bubble__attachments">
 							{message.attachments.map(ref => (
 								<span key={ref.assetId} className="ts-messaging__bubble__attachment">{ref.assetId}</span>
+							))}
+						</div>
+					)}
+
+					{(reactionGroups.length > 0 || (this.props.onToggleReaction && quickEmojis.length > 0)) && (
+						<div className="ts-messaging__bubble__reactions">
+							{reactionGroups.map(group => (
+								<Button
+									key={group.emoji}
+									variant="text"
+									className={`ts-messaging__bubble__reaction${group.viewerSelected ? ' selected' : ''}`}
+									onClick={this.onReactionChip(group.emoji, group.viewerSelected)}
+									disabled={!this.props.onToggleReaction}
+								>
+									<span className="ts-messaging__bubble__reaction-emoji">{group.emoji}</span>
+									<span className="ts-messaging__bubble__reaction-count">{group.count}</span>
+								</Button>
+							))}
+							{this.props.onToggleReaction && quickEmojis.map(emoji => (
+								<Button
+									key={`quick-${emoji}`}
+									variant="text"
+									className="ts-messaging__bubble__reaction add"
+									onClick={this.onReactionChip(emoji, false)}
+								>
+									<span className="ts-messaging__bubble__reaction-emoji">{emoji}</span>
+								</Button>
 							))}
 						</div>
 					)}

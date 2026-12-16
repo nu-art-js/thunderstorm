@@ -90,4 +90,39 @@
 		align-self: flex-start;
 		--ts-button--min-width: 0;
 	}
+
+	&__reactions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-xs);
+		align-items: center;
+	}
+
+	&__reaction {
+		--ts-button--min-width: 0;
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-xs);
+		padding: 0 var(--space-sm);
+		border-radius: var(--ts-messaging--bubble-radius);
+		background: var(--ts-messaging--attachment-bg);
+
+		&.selected {
+			outline: 1px solid var(--ts-messaging--sender);
+		}
+
+		&.add {
+			opacity: 0.85;
+		}
+	}
+
+	&__reaction-emoji {
+		font-size: var(--ts-messaging--font-size-meta);
+		line-height: 1;
+	}
+
+	&__reaction-count {
+		font-size: var(--ts-messaging--font-size-meta);
+		font-weight: 600;
+	}
 }

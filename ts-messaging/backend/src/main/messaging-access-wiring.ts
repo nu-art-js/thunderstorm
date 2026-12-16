@@ -4,7 +4,7 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-import {BadImplementationException, filterDuplicates, Module, UniqueId} from '@nu-art/ts-common';
+import {BadImplementationException, exists, filterDuplicates, Module, UniqueId, tsValidateNumber} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
 import type {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
@@ -26,7 +26,14 @@ import {
 } from '@nu-art/permissions-backend';
 import {MemKey_AccountId} from '@nu-art/user-account-backend';
 import type {DB_Account} from '@nu-art/user-account-shared';
-import {MessagingAdminGroupId, parseMessageMentionIds, type DatabaseDef_Message, type DatabaseDef_Topic} from '@nu-art/ts-messaging-shared';
+import {
+	DefaultMaxMessageTextLength,
+	MessagingAdminGroupId,
+	parseMessageMentionIds,
+	type DatabaseDef_Message,
+	type DatabaseDef_MessageReaction,
+	type DatabaseDef_Topic,
+} from '@nu-art/ts-messaging-shared';
 
 /** The owner of an anchor supplies the topic's groups. A task conversation passes the scope's tasks groups. */
 export type TopicAccessResolver = (
@@ -46,11 +53,22 @@ function resolveCallerAccessIds(scopedDict: ScopedAccessIds): UniqueId[] {
 }
 
 
+type MessagingAccessConfig = {
+	maxMessageTextLength: number;
+};
+
 export class ModuleBE_MessagingAccess_Class
-	extends Module {
+	extends Module<MessagingAccessConfig> {
 
 	private topicDB?: ModuleBE_BaseDB<DatabaseDef_Topic>;
+	private messageDB?: ModuleBE_BaseDB<DatabaseDef_Message>;
 	private readonly topicAccessByAnchor = new Map<string, TopicAccessResolver>();
+
+	constructor() {
+		super();
+		this.setDefaultConfig({maxMessageTextLength: DefaultMaxMessageTextLength});
+		this.setConfigValidator({maxMessageTextLength: tsValidateNumber()});
+	}
 
 	/**
 	 * Keep the owner's groups and mint none.
@@ -66,9 +84,16 @@ export class ModuleBE_MessagingAccess_Class
 	}
 
 	public wireMessage(dbModule: ModuleBE_BaseDB<DatabaseDef_Message>): void {
+		this.messageDB = dbModule;
 		ModuleBE_Permissions.setAccessContextResolver(dbModule, item => this.resolveMessageAccess(item));
 		dbModule.registerPreWriteInterceptor((dbItem, original) => this.onMessageWrite(dbItem, original));
 		dbModule.registerPreDeleteInterceptor(dbItems => this.onMessageDelete(dbItems));
+	}
+
+	public wireReaction(dbModule: ModuleBE_BaseDB<DatabaseDef_MessageReaction>): void {
+		ModuleBE_Permissions.setAccessContextResolver(dbModule, item => this.resolveReactionAccess(item));
+		dbModule.registerPreWriteInterceptor((dbItem, original) => this.onReactionWrite(dbItem, original));
+		dbModule.registerPreDeleteInterceptor(dbItems => this.onReactionDelete(dbItems));
 	}
 
 	private async resolveTopicAccess(item: DatabaseDef_Topic['uiType']): Promise<DocumentAccessFields> {
@@ -107,6 +132,9 @@ export class ModuleBE_MessagingAccess_Class
 	}
 
 	private async onMessageWrite(dbItem: DatabaseDef_Message['uiType'], original: DatabaseDef_Message['dbType']): Promise<void> {
+		if (exists(dbItem.text))
+			this.assertMessageTextLength(dbItem.text);
+
 		const topicId = dbItem.topicId ?? original?.topicId;
 		const topic = await this.loadTopicUnmanipulated(topicId);
 		const callerIds = resolveCallerAccessIds(MemKey_UserAccessIds.get());
@@ -126,16 +154,66 @@ export class ModuleBE_MessagingAccess_Class
 			this.assertBucket((item as AccessCarrier).__access, callerIds, 'deleters');
 	}
 
+	private async resolveReactionAccess(item: DatabaseDef_MessageReaction['uiType']): Promise<DocumentAccessFields> {
+		const topic = await this.loadTopicUnmanipulated(item.topicId);
+		const topicAccess = copyAccessFields(topic).__access;
+		const reactorId = item._auditorId ?? MemKey_AccountId.get();
+		const reactorGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(reactorId);
+
+		return {
+			__access: {
+				readers: [...(topicAccess.readers ?? [])],
+				writers: [reactorGroupId],
+				deleters: [reactorGroupId],
+				owners: [reactorGroupId],
+			},
+		};
+	}
+
+	private async onReactionWrite(
+		dbItem: DatabaseDef_MessageReaction['uiType'],
+		original: DatabaseDef_MessageReaction['dbType'],
+	): Promise<void> {
+		const callerIds = resolveCallerAccessIds(MemKey_UserAccessIds.get());
+
+		if (!original) {
+			const topic = await this.loadTopicUnmanipulated(dbItem.topicId);
+			this.assertBucket((topic as AccessCarrier).__access, callerIds, 'writers', 'reaction');
+			await this.assertMessageReadable(dbItem.messageId);
+			return;
+		}
+
+		this.assertBucket((original as AccessCarrier).__access, callerIds, 'writers', 'reaction');
+	}
+
+	private async onReactionDelete(dbItems: DatabaseDef_MessageReaction['dbType'][]): Promise<void> {
+		const callerIds = resolveCallerAccessIds(MemKey_UserAccessIds.get());
+		for (const item of dbItems)
+			this.assertBucket((item as AccessCarrier).__access, callerIds, 'deleters', 'reaction');
+	}
+
+	private async assertMessageReadable(messageId: UniqueId): Promise<void> {
+		if (!this.messageDB)
+			throw new BadImplementationException('Message DB is not wired — call wireMessage from ModuleBE_MessageDB.init');
+
+		const message = await this.messageDB.query.unique(stringToUniqueId<DatabaseDef_Message['dbKey']>(messageId));
+		if (!message) {
+			this.logWarning('REJECTED: reaction message read denied');
+			throw HttpCodes._4XX.FORBIDDEN('Insufficient document access');
+		}
+	}
+
 	/** Fail closed. An empty bucket grants nobody. Owner does not stand in for this bucket. */
 	private assertBucket(
 		access: Partial<DocumentAccessInner> | undefined,
 		callerIds: UniqueId[],
 		bucket: keyof DocumentAccessInner,
+		kind: 'message' | 'reaction' = 'message',
 	): void {
 		if (access?.[bucket]?.some(id => callerIds.includes(id)))
 			return;
 
-		this.logWarning(`REJECTED: message ${bucket} denied`);
+		this.logWarning(`REJECTED: ${kind} ${bucket} denied`);
 		throw HttpCodes._4XX.FORBIDDEN('Insufficient document access');
 	}
 
@@ -199,6 +277,7 @@ export class ModuleBE_MessagingAccess_Class
 		return accountIds;
 	}
 
+	/** Adds the account to the topic readers and writers entity groups. The caller checks permission. */
 	async addAccountToTopic(topicId: UniqueId, accountId: UniqueId): Promise<void> {
 		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(accountId);
 		await ModuleBE_Permissions.runAsSystemContext([], async () => {
@@ -207,6 +286,24 @@ export class ModuleBE_MessagingAccess_Class
 				await this.addMemberGroupToAccessGroup(groupId, personalGroupId);
 			}
 		});
+	}
+
+	/** Removes the account from the topic readers and writers entity groups. The caller checks permission. */
+	async removeAccountFromTopic(topicId: UniqueId, accountId: UniqueId): Promise<void> {
+		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(accountId);
+		await ModuleBE_Permissions.runAsSystemContext([], async () => {
+			for (const accessKey of TopicEntityAccessKeys) {
+				const groupId = deriveEntityGroupId(topicId, accessKey);
+				await this.removeMemberGroupFromAccessGroup(groupId, personalGroupId);
+			}
+		});
+	}
+
+	private assertMessageTextLength(text: string): void {
+		const limit = this.config.maxMessageTextLength;
+		const length = text.length;
+		if (length > limit)
+			throw HttpCodes._4XX.BAD_REQUEST(`Message text length ${length} exceeds limit ${limit}`);
 	}
 
 	private async mintTopicGroups(topicId: UniqueId): Promise<void> {
@@ -256,6 +353,18 @@ export class ModuleBE_MessagingAccess_Class
 			return;
 
 		group.members.push(memberGroupId);
+		await ModuleBE_AccessGroupDB.set.item(group);
+	}
+
+	private async removeMemberGroupFromAccessGroup(
+		groupId: DatabaseDef_AccessGroup['id'],
+		memberGroupId: DatabaseDef_AccessGroup['id'],
+	): Promise<void> {
+		const group = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(groupId);
+		if (!group || !group.members.includes(memberGroupId))
+			return;
+
+		group.members = group.members.filter(id => id !== memberGroupId);
 		await ModuleBE_AccessGroupDB.set.item(group);
 	}
 
