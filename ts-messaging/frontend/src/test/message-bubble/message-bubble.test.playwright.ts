@@ -29,8 +29,7 @@ test('a reaction chip shows the count, marks the viewer, and accepts another emo
 	await page.screenshot({path: resolve(dist, '01-reaction-chip-selected.png'), fullPage: true});
 
 	await page.locator('.ts-messaging__bubble__reaction.add').click();
-	const added = page.locator('.ts-messaging__bubble__reaction').filter({hasText: '👍'});
-	await expect(added).toContainText('1');
+	const added = page.getByRole('button', {name: '👍 1'});
 	await expect(added).toHaveClass(/selected/);
 	await page.screenshot({path: resolve(dist, '02-reaction-quick-add.png'), fullPage: true});
 });
