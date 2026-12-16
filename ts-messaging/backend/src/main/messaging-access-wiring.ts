@@ -31,6 +31,7 @@ import {
 	MessagingAdminGroupId,
 	parseMessageMentionIds,
 	type DatabaseDef_Message,
+	type DatabaseDef_MessageReaction,
 	type DatabaseDef_Topic,
 } from '@nu-art/ts-messaging-shared';
 
@@ -60,6 +61,7 @@ export class ModuleBE_MessagingAccess_Class
 	extends Module<MessagingAccessConfig> {
 
 	private topicDB?: ModuleBE_BaseDB<DatabaseDef_Topic>;
+	private messageDB?: ModuleBE_BaseDB<DatabaseDef_Message>;
 	private readonly topicAccessByAnchor = new Map<string, TopicAccessResolver>();
 
 	constructor() {
@@ -82,9 +84,16 @@ export class ModuleBE_MessagingAccess_Class
 	}
 
 	public wireMessage(dbModule: ModuleBE_BaseDB<DatabaseDef_Message>): void {
+		this.messageDB = dbModule;
 		ModuleBE_Permissions.setAccessContextResolver(dbModule, item => this.resolveMessageAccess(item));
 		dbModule.registerPreWriteInterceptor((dbItem, original) => this.onMessageWrite(dbItem, original));
 		dbModule.registerPreDeleteInterceptor(dbItems => this.onMessageDelete(dbItems));
+	}
+
+	public wireReaction(dbModule: ModuleBE_BaseDB<DatabaseDef_MessageReaction>): void {
+		ModuleBE_Permissions.setAccessContextResolver(dbModule, item => this.resolveReactionAccess(item));
+		dbModule.registerPreWriteInterceptor((dbItem, original) => this.onReactionWrite(dbItem, original));
+		dbModule.registerPreDeleteInterceptor(dbItems => this.onReactionDelete(dbItems));
 	}
 
 	private async resolveTopicAccess(item: DatabaseDef_Topic['uiType']): Promise<DocumentAccessFields> {
@@ -145,16 +154,66 @@ export class ModuleBE_MessagingAccess_Class
 			this.assertBucket((item as AccessCarrier).__access, callerIds, 'deleters');
 	}
 
+	private async resolveReactionAccess(item: DatabaseDef_MessageReaction['uiType']): Promise<DocumentAccessFields> {
+		const topic = await this.loadTopicUnmanipulated(item.topicId);
+		const topicAccess = copyAccessFields(topic).__access;
+		const reactorId = item._auditorId ?? MemKey_AccountId.get();
+		const reactorGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(reactorId);
+
+		return {
+			__access: {
+				readers: [...(topicAccess.readers ?? [])],
+				writers: [reactorGroupId],
+				deleters: [reactorGroupId],
+				owners: [reactorGroupId],
+			},
+		};
+	}
+
+	private async onReactionWrite(
+		dbItem: DatabaseDef_MessageReaction['uiType'],
+		original: DatabaseDef_MessageReaction['dbType'],
+	): Promise<void> {
+		const callerIds = resolveCallerAccessIds(MemKey_UserAccessIds.get());
+
+		if (!original) {
+			const topic = await this.loadTopicUnmanipulated(dbItem.topicId);
+			this.assertBucket((topic as AccessCarrier).__access, callerIds, 'writers', 'reaction');
+			await this.assertMessageReadable(dbItem.messageId);
+			return;
+		}
+
+		this.assertBucket((original as AccessCarrier).__access, callerIds, 'writers', 'reaction');
+	}
+
+	private async onReactionDelete(dbItems: DatabaseDef_MessageReaction['dbType'][]): Promise<void> {
+		const callerIds = resolveCallerAccessIds(MemKey_UserAccessIds.get());
+		for (const item of dbItems)
+			this.assertBucket((item as AccessCarrier).__access, callerIds, 'deleters', 'reaction');
+	}
+
+	private async assertMessageReadable(messageId: UniqueId): Promise<void> {
+		if (!this.messageDB)
+			throw new BadImplementationException('Message DB is not wired — call wireMessage from ModuleBE_MessageDB.init');
+
+		const message = await this.messageDB.query.unique(stringToUniqueId<DatabaseDef_Message['dbKey']>(messageId));
+		if (!message) {
+			this.logWarning('REJECTED: reaction message read denied');
+			throw HttpCodes._4XX.FORBIDDEN('Insufficient document access');
+		}
+	}
+
 	/** Fail closed. An empty bucket grants nobody. Owner does not stand in for this bucket. */
 	private assertBucket(
 		access: Partial<DocumentAccessInner> | undefined,
 		callerIds: UniqueId[],
 		bucket: keyof DocumentAccessInner,
+		kind: 'message' | 'reaction' = 'message',
 	): void {
 		if (access?.[bucket]?.some(id => callerIds.includes(id)))
 			return;
 
-		this.logWarning(`REJECTED: message ${bucket} denied`);
+		this.logWarning(`REJECTED: ${kind} ${bucket} denied`);
 		throw HttpCodes._4XX.FORBIDDEN('Insufficient document access');
 	}
 

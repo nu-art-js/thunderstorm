@@ -17,6 +17,21 @@ describe('ApiDef_Messaging', () => {
 			throw new Error(`Expected path "/v1/messaging/messages/query", got "${ApiDef_Messaging.getMessages.path}"`);
 	});
 
+	it('listMessageReactions has correct path', () => {
+		if (ApiDef_Messaging.listMessageReactions.path !== '/v1/messaging/reactions/query')
+			throw new Error(`Expected path "/v1/messaging/reactions/query", got "${ApiDef_Messaging.listMessageReactions.path}"`);
+	});
+
+	it('addMessageReaction has correct path', () => {
+		if (ApiDef_Messaging.addMessageReaction.path !== '/v1/messaging/reactions/add')
+			throw new Error(`Expected path "/v1/messaging/reactions/add", got "${ApiDef_Messaging.addMessageReaction.path}"`);
+	});
+
+	it('removeMessageReaction has correct path', () => {
+		if (ApiDef_Messaging.removeMessageReaction.path !== '/v1/messaging/reactions/remove')
+			throw new Error(`Expected path "/v1/messaging/reactions/remove", got "${ApiDef_Messaging.removeMessageReaction.path}"`);
+	});
+
 	it('getMessages endpoint is fully defined', () => {
 		if (!ApiDef_Messaging.getMessages)
 			throw new Error('Missing endpoint definition: getMessages');
