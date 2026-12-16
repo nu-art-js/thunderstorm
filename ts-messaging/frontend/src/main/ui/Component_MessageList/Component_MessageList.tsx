@@ -16,12 +16,21 @@ type Props = {
 	viewerAccountId?: UniqueId;
 };
 
-type State = {};
+type State = Props;
 
 export class Component_MessageList
 	extends ComponentSync<Props, State> {
 
-	protected deriveStateFromProps(_nextProps: Props, state: State): State {
+	protected deriveStateFromProps(nextProps: Props, state: State): State {
+		state.messages = nextProps.messages;
+		state.reactionsByMessageId = nextProps.reactionsByMessageId;
+		state.hasMore = nextProps.hasMore;
+		state.onLoadMore = nextProps.onLoadMore;
+		state.onToggleReaction = nextProps.onToggleReaction;
+		state.quickReactionEmojis = nextProps.quickReactionEmojis;
+		state.onReplyClick = nextProps.onReplyClick;
+		state.resolveSenderLabel = nextProps.resolveSenderLabel;
+		state.viewerAccountId = nextProps.viewerAccountId;
 		return state;
 	}
 
@@ -36,7 +45,7 @@ export class Component_MessageList
 			onReplyClick,
 			resolveSenderLabel,
 			viewerAccountId,
-		} = this.props;
+		} = this.state;
 
 		return (
 			<div className="ts-messaging__list">

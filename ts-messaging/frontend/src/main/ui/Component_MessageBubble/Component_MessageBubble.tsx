@@ -21,17 +21,32 @@ type Props = {
 	viewerAccountId?: UniqueId;
 };
 
-type State = {};
+type State = {
+	message: DB_Message;
+	reactions?: DB_MessageReaction[];
+	onToggleReaction?: Props['onToggleReaction'];
+	quickReactionEmojis?: string[];
+	onReplyClick?: Props['onReplyClick'];
+	resolveSenderLabel?: ResolveSenderLabel;
+	viewerAccountId?: UniqueId;
+};
 
 export class Component_MessageBubble
 	extends ComponentSync<Props, State> {
 
-	protected deriveStateFromProps(_nextProps: Props, state: State): State {
+	protected deriveStateFromProps(nextProps: Props, state: State): State {
+		state.message = nextProps.message;
+		state.reactions = nextProps.reactions;
+		state.onToggleReaction = nextProps.onToggleReaction;
+		state.quickReactionEmojis = nextProps.quickReactionEmojis;
+		state.onReplyClick = nextProps.onReplyClick;
+		state.resolveSenderLabel = nextProps.resolveSenderLabel;
+		state.viewerAccountId = nextProps.viewerAccountId;
 		return state;
 	}
 
 	private readonly onReply = () => {
-		this.props.onReplyClick?.(this.props.message._id);
+		this.state.onReplyClick?.(this.state.message._id);
 	};
 
 	private groupReactions(reactions: DB_MessageReaction[] | undefined, viewerAccountId?: UniqueId): ReactionGroup[] {
@@ -51,11 +66,11 @@ export class Component_MessageBubble
 	}
 
 	private readonly onReactionChip = (emoji: string, viewerSelected: boolean) => () => {
-		void this.props.onToggleReaction?.(this.props.message._id, emoji, viewerSelected);
+		void this.state.onToggleReaction?.(this.state.message._id, emoji, viewerSelected);
 	};
 
 	render() {
-		const {message, reactions, quickReactionEmojis, resolveSenderLabel, viewerAccountId} = this.props;
+		const {message, reactions, quickReactionEmojis, resolveSenderLabel, viewerAccountId} = this.state;
 		const reactionGroups = this.groupReactions(reactions, viewerAccountId);
 		const quickEmojis = quickReactionEmojis ?? [];
 		const mine = !!viewerAccountId && message._auditorId === viewerAccountId;
@@ -82,7 +97,7 @@ export class Component_MessageBubble
 						</div>
 					)}
 
-					{(reactionGroups.length > 0 || (this.props.onToggleReaction && quickEmojis.length > 0)) && (
+					{(reactionGroups.length > 0 || (this.state.onToggleReaction && quickEmojis.length > 0)) && (
 						<div className="ts-messaging__bubble__reactions">
 							{reactionGroups.map(group => (
 								<Button
@@ -90,13 +105,13 @@ export class Component_MessageBubble
 									variant="text"
 									className={`ts-messaging__bubble__reaction${group.viewerSelected ? ' selected' : ''}`}
 									onClick={this.onReactionChip(group.emoji, group.viewerSelected)}
-									disabled={!this.props.onToggleReaction}
+									disabled={!this.state.onToggleReaction}
 								>
 									<span className="ts-messaging__bubble__reaction-emoji">{group.emoji}</span>
 									<span className="ts-messaging__bubble__reaction-count">{group.count}</span>
 								</Button>
 							))}
-							{this.props.onToggleReaction && quickEmojis.map(emoji => (
+							{this.state.onToggleReaction && quickEmojis.map(emoji => (
 								<Button
 									key={`quick-${emoji}`}
 									variant="text"
@@ -109,7 +124,7 @@ export class Component_MessageBubble
 						</div>
 					)}
 
-					{this.props.onReplyClick && (
+					{this.state.onReplyClick && (
 						<Button variant="text" className="ts-messaging__bubble__reply-btn" onClick={this.onReply}>
 							Reply
 						</Button>

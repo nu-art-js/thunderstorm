@@ -61,6 +61,16 @@ export default defineConfig({
 		},
 	},
 	optimizeDeps: {
-		include: ['react', 'react-dom', 'react/jsx-runtime', 'scheduler'],
+		include: [
+			'react',
+			'react-dom',
+			'react/jsx-runtime',
+			'react/jsx-dev-runtime',
+			'scheduler',
+			'crypto',
+			'vite-plugin-node-polyfills/shims/buffer',
+			'vite-plugin-node-polyfills/shims/global',
+			'vite-plugin-node-polyfills/shims/process',
+		],
 	},
 });
