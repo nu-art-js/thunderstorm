@@ -11,7 +11,6 @@ import {stormTester} from '@nu-art/storm-testalot';
 import type {StormTestInput} from '@nu-art/storm-testalot';
 import {ModuleBE_MessageDB} from '../main/ModuleBE_MessageDB.js';
 import {ModuleBE_MessageReactionDB} from '../main/ModuleBE_MessageReactionDB.js';
-import {ModuleBE_MessagingAccess} from '../main/messaging-access-wiring.js';
 import {ModuleBE_MessagingApi} from '../main/ModuleBE_MessagingApi.js';
 import type {MessageReactionChangedPayload, OnMessageReactionChanged} from '../main/dispatchers.js';
 import {
@@ -142,7 +141,7 @@ describe('ts-messaging message reactions', () => {
 	it('deletes reactions when the message is deleted', async () => {
 		await stormTester(StormTest_MessagingAcl, async () => {
 			const [creator] = await provisionAccounts(`creator-${generateHex(8)}@test.local`);
-			const {topic, message} = await asAccount(creator, async () => {
+			const {message} = await asAccount(creator, async () => {
 				const createdTopic = await createTopicForTest();
 				const createdMessage = await ModuleBE_MessageDB.create.item({
 					topicId: createdTopic._id,
@@ -153,7 +152,7 @@ describe('ts-messaging message reactions', () => {
 					topicId: createdTopic._id,
 					emoji: '🧹',
 				});
-				return {topic: createdTopic, message: createdMessage};
+				return {message: createdMessage};
 			});
 
 			await asAccount(creator, () => ModuleBE_MessageDB.delete.unique(message._id));
