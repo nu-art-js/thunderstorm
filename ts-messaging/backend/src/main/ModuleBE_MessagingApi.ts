@@ -5,7 +5,6 @@ import {
 	ApiDef_Messaging,
 	ListMessageReactionsRequest,
 	ListMessageReactionsResponse,
-	MessageReactionMutationRequest,
 	PaginatedMessagesRequest,
 	PaginatedMessagesResponse,
 } from '@nu-art/ts-messaging-shared';

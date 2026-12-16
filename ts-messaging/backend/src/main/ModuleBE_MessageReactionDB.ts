@@ -48,7 +48,9 @@ export class ModuleBE_MessageReactionDB_Class
 		data: PostWriteProcessingDataShape<DatabaseDef_MessageReaction['dbType']>,
 		actionType: CollectionActionType,
 	) {
-		const deleted = asOptionalArray(data.deleted) ?? [];
+		const deleted = (asOptionalArray(data.deleted) ?? []).filter(
+			(reaction): reaction is DatabaseDef_MessageReaction['dbType'] => exists(reaction),
+		);
 		for (const reaction of deleted) {
 			await dispatch_OnMessageReactionChanged.dispatchModuleAsync({
 				change: 'removed',
