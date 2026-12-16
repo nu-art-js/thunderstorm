@@ -74,19 +74,23 @@ export class ModuleBE_MessageReactionDB_Class
 	}
 
 	async addReaction(request: MessageReactionMutationRequest): Promise<DatabaseDef_MessageReaction['dbType']> {
+		const accountId = await getAuditorId();
 		return this.set.item({
 			messageId: request.messageId,
 			topicId: request.topicId,
 			emoji: request.emoji,
+			_auditorId: accountId,
 		});
 	}
 
 	async removeReaction(request: MessageReactionMutationRequest): Promise<void> {
+		const accountId = await getAuditorId();
 		const existing = await this.query.custom({
 			where: {
 				messageId: request.messageId,
 				topicId: request.topicId,
 				emoji: request.emoji,
+				_auditorId: accountId,
 			} as DatabaseDef_MessageReaction['dbType'],
 			limit: 1,
 		});
