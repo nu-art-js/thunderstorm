@@ -247,7 +247,15 @@ export class HttpServer
 			});
 		}
 
-		this.getExpress().use(compression());
+		this.getExpress().use(compression({
+			filter: (req, res) => {
+				const header = res.getHeader('Content-Type');
+				const type = Array.isArray(header) ? header.join(',') : String(header ?? '');
+				if (type.toLowerCase().includes('text/event-stream'))
+					return false;
+				return compression.filter(req, res);
+			},
+		}));
 		for (const middleware of HttpServer.expressMiddleware)
 			this.getExpress().use(middleware);
 		for (const middleware of this.instanceMiddleware)
