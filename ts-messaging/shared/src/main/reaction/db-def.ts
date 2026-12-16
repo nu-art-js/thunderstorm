@@ -1,5 +1,5 @@
 import {Database} from '@nu-art/db-api-shared';
-import {exists, InvalidResult, tsValidateString, tsValidateUniqueId} from '@nu-art/ts-common';
+import {exists, InvalidResult, tsValidateUniqueId} from '@nu-art/ts-common';
 import {MessagingDBGroup} from '../consts.js';
 import {DatabaseDef_MessageReaction} from './types.js';
 
