@@ -20,6 +20,7 @@ import {
 	copyAccessFields,
 	deriveEntityAccessFields,
 	deriveEntityGroupId,
+	MemKey_DocumentAccessBypass,
 	MemKey_UserAccessIds,
 	ModuleBE_AccessGroupDB,
 	ModuleBE_Permissions,
@@ -187,6 +188,9 @@ export class ModuleBE_MessagingAccess_Class
 	}
 
 	private async onReactionDelete(dbItems: DatabaseDef_MessageReaction['dbType'][]): Promise<void> {
+		if (MemKey_DocumentAccessBypass.get(false))
+			return;
+
 		const callerIds = resolveCallerAccessIds(MemKey_UserAccessIds.get());
 		for (const item of dbItems)
 			this.assertBucket((item as AccessCarrier).__access, callerIds, 'deleters', 'reaction');
