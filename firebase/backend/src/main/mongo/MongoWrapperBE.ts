@@ -20,7 +20,7 @@ import {Database, DB_Prototype} from '@nu-art/db-api-shared';
 import {ImplementationMissingException, Logger, Promise_all_sequentially, TypedMap} from '@nu-art/ts-common';
 import {MongoCollection} from './MongoCollection.js';
 import {CollectionHooks} from './collection-hooks.js';
-import {drainTransactionPreClose, getActiveTransaction, MemKey_FirestoreTransaction} from './consts.js';
+import {drainTransactionPreClose, getActiveTransaction, MemKey_FirestoreTransaction, undoWhenTransactionFails, type TransactionWrapper} from './consts.js';
 import type {Db as MongoDriverDb, MongoClient} from 'mongodb';
 import {MemStorage} from '@nu-art/ts-common/mem-storage';
 
@@ -98,36 +98,38 @@ export class MongoWrapperBE
 		this.logDebug(`TX-START [${tag}]`);
 		try {
 			let result: ReturnType;
-			const wrapper = {
+			const wrapper: TransactionWrapper & {writeCount: number} = {
 				transaction: session,
 				active: true,
 				writeCount: 0,
 				beginTransaction: () => session.startTransaction(),
 			};
 			const parentStorage = MemStorage.getStore();
-			try {
-				await new MemStorage().init(async () => {
-					MemKey_FirestoreTransaction.set(wrapper);
+			await undoWhenTransactionFails(wrapper, this, async () => {
+				try {
+					await new MemStorage().init(async () => {
+						MemKey_FirestoreTransaction.set(wrapper);
 
-					// @ts-ignore
-					session.postTransaction = (action: () => Promise<any>) => {
-						postTransactionActions.push(action);
-					};
+						// @ts-ignore
+						session.postTransaction = (action: () => Promise<any>) => {
+							postTransactionActions.push(action);
+						};
 
-					result = await processor();
-					await drainTransactionPreClose(wrapper);
-				}, parentStorage);
-			} catch (e) {
+						result = await processor();
+						await drainTransactionPreClose(wrapper);
+					}, parentStorage);
+				} catch (e) {
+					wrapper.active = false;
+					if (wrapper.writeCount > 0)
+						await session.abortTransaction();
+
+					throw e;
+				}
+
 				wrapper.active = false;
 				if (wrapper.writeCount > 0)
-					await session.abortTransaction();
-
-				throw e;
-			}
-
-			wrapper.active = false;
-			if (wrapper.writeCount > 0)
-				await session.commitTransaction();
+					await session.commitTransaction();
+			});
 
 			this.logDebug(`TX-END [${tag}] writes=${wrapper.writeCount}`);
 			await Promise_all_sequentially(postTransactionActions);

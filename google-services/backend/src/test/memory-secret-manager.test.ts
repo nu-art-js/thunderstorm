@@ -68,6 +68,21 @@ describe('MemorySecretManager', () => {
 		]);
 	});
 
+	it('lists the keys of one project that start with a prefix', async () => {
+		const manager = managerWithMemory();
+		for (const spec of [
+			{projectId, key: 'app-one'},
+			{projectId, key: 'app-two'},
+			{projectId, key: 'my-app-three'},
+			{projectId: 'other-proj', key: 'app-four'},
+		])
+			await manager.updateSecret(spec, JSON.stringify('value'));
+
+		expect(await manager.listSecretKeys('app-', projectId)).to.have.members(['app-one', 'app-two']);
+		await manager.deleteSecret({projectId, key: 'app-one'});
+		expect(await manager.listSecretKeys('app-', projectId)).to.deep.equal(['app-two']);
+	});
+
 	it('creates a generated secret once and reads it back', async () => {
 		const manager = managerWithMemory();
 		const secret = new GeneratedSecret('embed-signing-key', projectId, manager);

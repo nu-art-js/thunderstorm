@@ -69,6 +69,10 @@ class FakeSecretManager implements SecretManagerApi {
 	deleteSecret = async () => {
 		return [];
 	};
+
+	listSecrets = async () => {
+		return [[]];
+	};
 }
 
 const projectId = 'proj';

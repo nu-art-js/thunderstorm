@@ -37,6 +37,8 @@ export type SecretManagerApi = {
 	listSecretVersions(request: { parent: string }): Promise<ReadonlyArray<ISecretVersion[]>>;
 	getSecretVersion(request: { name: string }): Promise<ReadonlyArray<ISecretVersion>>;
 	deleteSecret(request: { name: string }): Promise<unknown>;
+	/** Every secret of the project, without values. */
+	listSecrets(request: { parent: string }): Promise<ReadonlyArray<ISecret[]>>;
 };
 
 function composeSecretKey(secret: Secret): string {
@@ -240,6 +242,10 @@ export class ModuleBE_SecretManager_Class
 			deleteSecret: async request => {
 				await real.deleteSecret(request);
 			},
+			listSecrets: async request => {
+				const [secrets] = await real.listSecrets(request);
+				return [secrets];
+			},
 		};
 	}
 
@@ -311,6 +317,17 @@ export class ModuleBE_SecretManager_Class
 			const bVer = Number(b.name?.split('/').pop());
 			return isNaN(bVer - aVer) ? 0 : bVer - aVer;
 		});
+	};
+
+	/** The keys that start with `prefix`. Reads no value. Example: `app-` returns `app-one` and `app-two`. */
+	public listSecretKeys = async (prefix: string, projectId = process.env.GCP_PROJECT_ID ?? process.env.GCLOUD_PROJECT): Promise<string[]> => {
+		if (!projectId)
+			throw new MUSTNeverHappenException(`Missing the secret parent project id to list secrets ${prefix}*`);
+
+		const [secrets] = await this.gcp().listSecrets({parent: `projects/${projectId}`});
+		return secrets
+			.map(secret => secret.name?.split('/').pop() ?? '')
+			.filter(key => key.startsWith(prefix));
 	};
 
 	public getSecretVersionMetadata = async (versionName: string) => {

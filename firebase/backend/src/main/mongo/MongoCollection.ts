@@ -44,7 +44,7 @@ import {
 } from '@nu-art/ts-common';
 import {Clause_Where, FirestoreQuery} from '@nu-art/firebase-shared';
 import {composeDbObjectUniqueId, _EmptyQuery} from '@nu-art/firebase-shared';
-import {addDeletedToTransaction, drainTransactionPreClose, getActiveTransaction, markTransactionWrite, MemKey_FirestoreTransaction} from './consts.js';
+import {addDeletedToTransaction, drainTransactionPreClose, getActiveTransaction, markTransactionWrite, MemKey_FirestoreTransaction, undoWhenTransactionFails, type TransactionWrapper} from './consts.js';
 import {MongoInterface, type MqlCompiledQuery} from './MongoInterface.js';
 import {assertOneTextIndex, compileMongoIndex} from './mongo-index.js';
 import {assertUniqueId, CollectionHooks} from './collection-hooks.js';
@@ -994,7 +994,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 		this.logDebug(`TX-START [${tag}]`);
 		try {
 			let result: ReturnType;
-			const wrapper = {
+			const wrapper: TransactionWrapper & {writeCount: number} = {
 				transaction: session,
 				active: true,
 				writeCount: 0,
@@ -1002,30 +1002,32 @@ export class MongoCollection<Proto extends DB_Prototype>
 				beginTransaction: () => session.startTransaction(),
 			};
 			const parentStorage = MemStorage.getStore();
-			try {
-				await new MemStorage().init(async () => {
-					MemKey_FirestoreTransaction.set(wrapper);
-					result = await processor();
-					await drainTransactionPreClose(wrapper);
-				}, parentStorage);
-			} catch (e) {
+			await undoWhenTransactionFails(wrapper, this, async () => {
+				try {
+					await new MemStorage().init(async () => {
+						MemKey_FirestoreTransaction.set(wrapper);
+						result = await processor();
+						await drainTransactionPreClose(wrapper);
+					}, parentStorage);
+				} catch (e) {
+					wrapper.active = false;
+					if (wrapper.writeCount > 0)
+						await session.abortTransaction();
+
+					throw e;
+				}
+
 				wrapper.active = false;
-				if (wrapper.writeCount > 0)
-					await session.abortTransaction();
-
-				throw e;
-			}
-
-			wrapper.active = false;
-			if (wrapper.writeCount > 0) {
-				await session.commitTransaction();
-				this.logInfo(JSON.stringify({
-					event: 'mongo/tx-commit',
-					tag,
-					bytes: wrapper.writeBytes,
-					writes: wrapper.writeCount,
-				}));
-			}
+				if (wrapper.writeCount > 0) {
+					await session.commitTransaction();
+					this.logInfo(JSON.stringify({
+						event: 'mongo/tx-commit',
+						tag,
+						bytes: wrapper.writeBytes,
+						writes: wrapper.writeCount,
+					}));
+				}
+			});
 
 			this.logDebug(`TX-END [${tag}] writes=${wrapper.writeCount}`);
 			return result!;
