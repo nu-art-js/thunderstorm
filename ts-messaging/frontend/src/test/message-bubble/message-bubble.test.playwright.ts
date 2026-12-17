@@ -17,6 +17,8 @@ test('a reaction chip shows the count, marks the viewer, and accepts another emo
 	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
 
 	const sparkle = page.locator('.ts-messaging__bubble__reaction').filter({hasText: '✨'});
+	await expect(page.locator('.ts-messaging__row')).toHaveClass(/theirs/);
+	await expect(page.locator('.ts-messaging__bubble__sender')).toHaveText('Ada');
 	await expect(page.getByText('React to this')).toBeVisible();
 	await expect(sparkle).toContainText('1');
 	await expect(sparkle).not.toHaveClass(/selected/);

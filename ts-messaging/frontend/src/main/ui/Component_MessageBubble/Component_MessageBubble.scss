@@ -1,18 +1,4 @@
 .ts-messaging__row {
-	--ts-messaging--bubble-mine-bg: var(--color-surface-overlay);
-	--ts-messaging--bubble-mine-text: var(--color-text-primary);
-	--ts-messaging--bubble-theirs-bg: var(--color-surface-raised);
-	--ts-messaging--bubble-theirs-border: var(--color-border);
-	--ts-messaging--bubble-theirs-text: var(--color-text-primary);
-	--ts-messaging--bubble-gap: 8px;
-	--ts-messaging--bubble-max-width: 420px;
-	--ts-messaging--bubble-padding: 10px 12px;
-	--ts-messaging--bubble-radius: 12px;
-	--ts-messaging--font-size-meta: 12px;
-	--ts-messaging--font-size: 14.5px;
-	--ts-messaging--sender: var(--color-text-primary);
-	--ts-messaging--time: var(--color-text-muted);
-	--ts-messaging--attachment-bg: var(--color-surface-input);
 	width: 100%;
 	display: flex;
 
