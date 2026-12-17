@@ -49,4 +49,7 @@ export const DBDef_Message: Database<DatabaseDef_Message> = {
 	backend: {
 		name: 'messages',
 	},
+	dependencies: {
+		'attachments.assetId': {dbKey: 'assets', fieldType: 'string'},
+	} as unknown as Database<DatabaseDef_Message>['dependencies'],
 };
