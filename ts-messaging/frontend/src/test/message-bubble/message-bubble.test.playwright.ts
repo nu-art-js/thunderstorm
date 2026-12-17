@@ -34,4 +34,27 @@ test('a reaction chip shows the count, marks the viewer, and accepts another emo
 	const added = page.getByRole('button', {name: '👍 1'});
 	await expect(added).toHaveClass(/selected/);
 	await page.screenshot({path: resolve(dist, '02-reaction-quick-add.png'), fullPage: true});
+
+	await page.evaluate(() => {
+		localStorage.setItem(
+			'ts-messaging.recent-emojis.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+			JSON.stringify(['🔥', '👀', '✅', '🎉', '✨']),
+		);
+	});
+	await page.locator('.ts-messaging__bubble').click({button: 'right'});
+	const menu = page.getByRole('toolbar', {name: 'Message actions'});
+	await expect(menu).toBeVisible();
+	await expect(menu.getByRole('button', {name: 'Add emoji'})).toBeVisible();
+	await expect(menu.getByRole('button', {name: 'Reply'})).toBeVisible();
+	await expect(menu.getByRole('button', {name: 'Copy'})).toBeVisible();
+	await expect(menu.getByRole('button', {name: '🔥'})).toBeVisible();
+	await expect(page.locator('.ts-messaging__actions__side')).toBeHidden();
+	await page.screenshot({path: resolve(dist, '03-message-actions.png'), fullPage: true});
+
+	await page.keyboard.press('Escape');
+	await expect(menu).toBeHidden();
+	await page.keyboard.down('Shift');
+	await page.locator('.ts-messaging__bubble').hover();
+	await page.keyboard.up('Shift');
+	await expect(menu).toBeVisible();
 });

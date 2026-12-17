@@ -20,10 +20,6 @@
 			background: var(--ts-messaging--attachment-bg);
 			color: var(--ts-messaging--bubble-mine-text);
 		}
-
-		.ts-messaging__bubble__reply-btn {
-			--ts-button--ghost-text: var(--ts-messaging--bubble-mine-text);
-		}
 	}
 
 	&.theirs {
@@ -86,11 +82,6 @@
 		font-size: var(--ts-messaging--font-size-meta);
 	}
 
-	&__reply-btn {
-		align-self: flex-start;
-		--ts-button--min-width: 0;
-	}
-
 	&__reactions {
 		display: flex;
 		flex-wrap: wrap;
@@ -134,5 +125,70 @@
 	&__reaction-count {
 		font-size: var(--ts-messaging--font-size-meta);
 		font-weight: 600;
+	}
+}
+
+.ts-messaging__actions {
+	position: fixed;
+	display: flex;
+	align-items: center;
+	gap: var(--space-xs);
+	padding: var(--space-xs);
+	border: 0.5px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface-raised);
+	color: var(--color-text-primary);
+
+	&__emoji.ts-button,
+	&__action.ts-button {
+		--ts-button--min-width: 0;
+		--ts-button--padding: 0;
+		--ts-button--radius: var(--radius-sm);
+		--ts-button--border-width: 0;
+		--ts-button--ghost-text: var(--color-text-primary);
+		overflow: visible;
+		background: transparent;
+		border-color: transparent;
+		color: var(--color-text-primary);
+	}
+
+	&__emoji.ts-button {
+		--ts-button--min-height: 32px;
+		--ts-button--content-font-size: 22px;
+		width: 32px;
+		height: 32px;
+	}
+
+	&__action.ts-button {
+		--ts-button--min-height: 32px;
+		width: 32px;
+		height: 32px;
+
+		svg {
+			width: 26px;
+			height: 26px;
+		}
+	}
+
+	&__divider {
+		width: 1px;
+		align-self: stretch;
+		margin: var(--space-xs) 0;
+		background: var(--color-border);
+	}
+
+	&__draft {
+		width: 8ch;
+		padding: var(--space-xs) var(--space-sm);
+		border: 0.5px solid var(--color-border);
+		border-radius: var(--radius-sm);
+		background: var(--color-surface-input);
+		color: var(--color-text-primary);
+		font: inherit;
+		font-size: var(--ts-messaging--font-size);
+	}
+
+	&__side {
+		display: none;
 	}
 }
