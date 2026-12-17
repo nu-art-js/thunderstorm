@@ -38,6 +38,13 @@ import {ExportMapper} from '../../exports/ExportMapper.js';
 import {TsConfig} from '../base/types.js';
 import {mongoTestContainerRunCommand, mongoTestReplicaSetCommand} from './firebase/mongo-emulator.js';
 
+const viteTestPortPoolStart = 5173;
+const viteTestPortPoolSpan = 200;
+const sharedPlaywrightViteConfig = '_thunderstorm/ui-test-harness/vite.config.ts';
+const sharedPlaywrightConfig = '_thunderstorm/ui-test-harness/playwright.config.ts';
+
+const quoteShell = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+
 
 export type Unit_TypescriptLib_Config = Unit_PackageJson_Config & {
 	customESLintConfig: boolean;
@@ -359,6 +366,11 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 	private firebaseTestMongoHost?: string;
 	private firebaseTestMongoContainer?: string;
 	private firebaseTestEmulatorPorts?: number[];
+	private playwrightVite?: {
+		port: number;
+		playwrightConfig: string;
+		stop: () => Promise<void>;
+	};
 
 	/**
 	 * Tears down resources owned by the firebase test harness for this unit.
@@ -473,53 +485,31 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 		},
 		playwright: async (config, runtimeContext) => {
 			const playwrightConfigPath = resolve(config.fullPath, 'playwright.config.ts');
-
-			// Generate playwright.config.ts if missing
-			if (!await FileSystemUtils.file.exists(playwrightConfigPath)) {
+			const hasPage = await this.hasComponentTestPage(config.fullPath);
+			if (hasPage)
+				await this.startPlaywrightVite(config, runtimeContext);
+			else if (!await FileSystemUtils.file.exists(playwrightConfigPath)) {
 				const playwrightConfig = runtimeContext.baiConfig.files?.tests?.playwright;
-				const browsers = playwrightConfig?.browsers ?? ['chromium'];
-				const headless = playwrightConfig?.headless ?? true;
-				const baseURL = playwrightConfig?.baseURL;
-				const viewport = playwrightConfig?.viewport ?? {width: 1280, height: 720};
-
-				// Vite config: from bai-config, or default to shared _thunderstorm/vite.config.ts when package is under _thunderstorm
-				const projectRoot = runtimeContext.parentUnit.config.fullPath;
-				const viteConfigPathFromConfig = playwrightConfig?.vite?.configPath;
-				const defaultThunderstormVitePath = '_thunderstorm/vite.config.ts';
-				const viteConfigPath = viteConfigPathFromConfig ?? (config.fullPath.includes('_thunderstorm') ? defaultThunderstormVitePath : undefined);
-				const vitePort = playwrightConfig?.vite?.port ?? 5173;
-				const viteOptions = viteConfigPath ? {
-					port: vitePort,
-					configPath: path.relative(config.fullPath, resolve(projectRoot, viteConfigPath))
-				} : undefined;
-
 				const configContent = this.generatePlaywrightConfig({
-					browsers,
-					headless,
-					baseURL,
-					viewport,
-					vite: viteOptions
+					browsers: playwrightConfig?.browsers ?? ['chromium'],
+					headless: playwrightConfig?.headless ?? true,
+					baseURL: playwrightConfig?.baseURL,
+					viewport: playwrightConfig?.viewport ?? {width: 1280, height: 720},
 				});
-
 				await FileSystemUtils.file.write(playwrightConfigPath, configContent);
 				this.logInfo(`Generated playwright.config.ts for ${config.key}`);
 			}
 
-			// Ensure browser binaries are installed
 			const commando = this.allocateCommando(Commando_NVM)
 				.cd(config.fullPath);
-
-			const playwrightConfig = runtimeContext.baiConfig.files?.tests?.playwright;
-			const browsersToInstall = playwrightConfig?.browsers ?? ['chromium'];
-
+			const browsersToInstall = runtimeContext.baiConfig.files?.tests?.playwright?.browsers ?? ['chromium'];
 			for (const browser of browsersToInstall) {
 				await this.executeAsyncCommando(
 					commando,
-					`npx playwright install ${browser}`,
+					`${quoteShell(this.npmCommand('playwright'))} install ${browser}`,
 					(stdout, stderr, exitCode) => {
-						if (exitCode !== 0) {
+						if (exitCode !== 0)
 							this.logWarning(`Failed to install ${browser} browser, tests may fail`);
-						}
 					}
 				);
 			}
@@ -561,7 +551,9 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 				if (testType === 'firebase' && this.firebaseTestMongoHost)
 					commando.custom(`export MONGODB_EMULATOR_HOST=${this.firebaseTestMongoHost}`);
 
-				const testCommand = await TestsCommandComposer[testType](this.config, this.runtimeContext);
+				let testCommand = await TestsCommandComposer[testType](this.config, this.runtimeContext);
+				if (testType === 'playwright' && this.playwrightVite)
+					testCommand = `VITE_PORT=${this.playwrightVite.port} ${testCommand} --config ${quoteShell(this.playwrightVite.playwrightConfig)}`;
 
 				await this.executeAsyncCommando(commando, testCommand, (stdout, stderr, exitCode) => {
 					if (exitCode !== 0)
@@ -574,19 +566,115 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 					this.unregisterTerminatable(this.stopFirebaseTestResources);
 					await this.stopFirebaseTestResources();
 				}
+				if (testType === 'playwright')
+					await this.stopPlaywrightVite();
 			}
 		}
 	}
+
+	private async hasComponentTestPage(packagePath: string) {
+		if (await FileSystemUtils.file.exists(resolve(packagePath, 'src/test/index.html')))
+			return true;
+
+		for await (const _file of glob(resolve(packagePath, 'src/test/**/index.html'), {}))
+			return true;
+
+		return false;
+	}
+
+	private async claimViteTestPort(preferred: number) {
+		if (!await this.isHostPortInUse(preferred)) {
+			try {
+				return await this.resolveAvailableHostPort(preferred, 0);
+			} catch {
+				// Another unit took it between the check and the reservation.
+			}
+		}
+
+		return this.resolveAvailableHostPort(viteTestPortPoolStart, viteTestPortPoolSpan - 1);
+	}
+
+	private async startPlaywrightVite(config: Unit_TypescriptLib['config'], runtimeContext: ProjectUnit_RuntimeContext) {
+		const projectRoot = runtimeContext.parentUnit.config.fullPath;
+		const playwrightSettings = runtimeContext.baiConfig.files?.tests?.playwright;
+		const viteConfig = resolve(projectRoot, playwrightSettings?.vite?.configPath ?? sharedPlaywrightViteConfig);
+		const playwrightConfig = resolve(projectRoot, sharedPlaywrightConfig);
+		const port = await this.claimViteTestPort(playwrightSettings?.vite?.port ?? viteTestPortPoolStart);
+		const commando = this.allocateCommando(Commando_NVM).applyNVM()
+			.setUID(`${config.key}-vite`)
+			.cd(config.fullPath);
+
+		let pid = 0;
+		let exited: {code: number; output: string} | undefined;
+		const terminated = this.executeAsyncCommando(
+			commando,
+			`${quoteShell(this.npmCommand('vite'))} --config ${quoteShell(viteConfig)} --port ${port} --host 127.0.0.1 --strictPort`,
+			(stdout, stderr, exitCode) => {
+				exited = {code: exitCode, output: `${stdout}\n${stderr}`};
+			},
+			found => {
+				pid = found;
+			},
+		);
+
+		let stopped = false;
+		const stop = async () => {
+			if (stopped)
+				return;
+			stopped = true;
+			this.playwrightVite = undefined;
+			this.unregisterTerminatable(stop);
+			this.releaseReservedHostPorts([port]);
+			if (pid)
+				await commando.killSubprocess(pid).catch(() => undefined);
+			await terminated.catch(() => undefined);
+		};
+		this.registerTerminatable(stop);
+
+		const deadline = Date.now() + 60_000;
+		try {
+			while (!pid && !exited && Date.now() < deadline)
+				await this.interruptibleSleep(50);
+
+			while (Date.now() < deadline) {
+				if (exited)
+					throw new BadImplementationException(`Vite test server on port ${port} exited ${exited.code} before it was ready\n${exited.output}`);
+
+				try {
+					const response = await fetch(`http://127.0.0.1:${port}/`);
+					if (response.status < 500) {
+						await fetch(`http://127.0.0.1:${port}/src/test/index.html`).catch(() => undefined);
+						await this.interruptibleSleep(1000);
+						if (exited)
+							throw new BadImplementationException(`Vite test server on port ${port} exited ${exited.code} before it was ready\n${exited.output}`);
+						this.playwrightVite = {port, playwrightConfig, stop};
+						this.logInfo(`Vite test server for ${config.key} on port ${port}`);
+						return;
+					}
+				} catch (err) {
+					if (err instanceof BadImplementationException)
+						throw err;
+					// The process is up and the port is not accepting connections yet.
+				}
+				await this.interruptibleSleep(200);
+			}
+
+			throw new BadImplementationException(`Vite test server on port ${port} did not become ready`);
+		} catch (err) {
+			await stop();
+			throw err;
+		}
+	}
+
+	private stopPlaywrightVite = async () => {
+		await this.playwrightVite?.stop();
+	};
 
 	private generatePlaywrightConfig(options: {
 		browsers: string[];
 		headless: boolean;
 		baseURL?: string;
-		viewport: { width: number; height: number };
-		vite?: {
-			port: number;
-			configPath: string; // Relative path from package to vite config
-		};
+		viewport: {width: number; height: number};
 	}): string {
 		const browserNames = options.browsers.map(browser => {
 			const deviceName = browser === 'webkit' ? 'Safari' : browser.charAt(0).toUpperCase() + browser.slice(1);
@@ -595,46 +683,16 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
       use: { ...devices['Desktop ${deviceName}'] },
     }`;
 		}).join(',\n');
+		const baseURLConfig = options.baseURL ? `    baseURL: '${options.baseURL}',\n` : '';
 
-		// Build webServer block if vite config is provided
-		const viteConfig = options.vite;
-		const webServerBlock = viteConfig ? `
-  webServer: {
-    command: \`npx vite --config \${resolve(__dirname, '${viteConfig.configPath}')} --port \${vitePort} --host 127.0.0.1\`,
-    url: \`http://127.0.0.1:\${vitePort}/src/test/index.html\`,
-    reuseExistingServer: true,
-    timeout: 60000,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  },
-` : '';
+		return `import {defineConfig, devices} from '@playwright/test';
 
-		// Use vite URL as baseURL when vite is configured, otherwise use provided baseURL
-		const baseURL = viteConfig
-			? '`http://127.0.0.1:${vitePort}`'
-			: options.baseURL ? `'${options.baseURL}'` : undefined;
-		const baseURLConfig = baseURL ? `    baseURL: ${baseURL},` : '';
-
-		// Add imports based on whether vite is used
-		const imports = viteConfig
-			? `import {defineConfig, devices} from '@playwright/test';
-import {resolve} from 'path';
-import {fileURLToPath} from 'url';
-
-const __dirname = fileURLToPath(new URL('.', import.meta.url));
-const vitePort = process.env.VITE_PORT || '${viteConfig.port}';
-`
-			: `import {defineConfig, devices} from '@playwright/test';
-`;
-
-		return `${imports}
 export default defineConfig({
   testDir: './src/test',
   testMatch: '**/*.test.playwright.ts',
-${webServerBlock}
   use: {
     headless: ${options.headless},
-${baseURLConfig ? baseURLConfig + '\n' : ''}    viewport: { width: ${options.viewport.width}, height: ${options.viewport.height} },
+${baseURLConfig}    viewport: { width: ${options.viewport.width}, height: ${options.viewport.height} },
   },
 
   projects: [

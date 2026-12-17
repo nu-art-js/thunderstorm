@@ -5,6 +5,7 @@
  * Licensed under the Apache License, Version 2.0
  */
 
+import {readFileSync} from 'node:fs';
 import {build} from 'vite';
 import {resolve} from 'path';
 import {fileURLToPath} from 'url';
@@ -12,6 +13,10 @@ import {fileURLToPath} from 'url';
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 
 export default async function globalSetup(): Promise<void> {
+	const packageName = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')).name;
+	if (packageName !== '@nu-art/ui-test-harness')
+		return;
+
 	const configFile = resolve(__dirname, '../../vite.config.ts');
 	await build({configFile, logLevel: 'warn'});
 }
