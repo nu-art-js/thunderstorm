@@ -1,0 +1,34 @@
+.user-token {
+	width: 0;
+	flex: 1;
+	min-width: 0;
+	gap: var(--space-sm);
+
+	&__mark {
+		width: var(--space-lg);
+		height: var(--space-lg);
+		flex: 0 0 var(--space-lg);
+		border-radius: var(--radius-pill);
+		object-fit: cover;
+
+		&--letter {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			background: var(--color-surface-input);
+			color: var(--color-text-primary);
+			font-size: var(--font-size-base);
+			font-weight: var(--font-weight-semibold);
+		}
+	}
+
+	&__name {
+		width: 0;
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-text-primary);
+	}
+}
