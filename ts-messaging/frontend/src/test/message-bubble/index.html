@@ -4,28 +4,12 @@
 	<meta charset="UTF-8">
 	<title>Reaction chip</title>
 	<style>
-		:root {
-			--ts-messaging--bubble-theirs-bg: #f4f1ea;
-			--ts-messaging--bubble-theirs-border: #d9d3c7;
-			--ts-messaging--bubble-theirs-text: #1c1915;
-			--ts-messaging--bubble-gap: 8px;
-			--ts-messaging--bubble-max-width: 420px;
-			--ts-messaging--bubble-padding: 12px 14px;
-			--ts-messaging--bubble-radius: 12px;
-			--ts-messaging--font-size-meta: 12px;
-			--ts-messaging--font-size: 15px;
-			--ts-messaging--sender: #6b4b2a;
-			--ts-messaging--time: #6f675e;
-			--ts-messaging--attachment-bg: #fff;
-			--space-xs: 4px;
-			--space-sm: 8px;
-			color: #1c1915;
-			background: #f7f4ef;
+		html, body, #test-root { margin: 0; }
+		body {
+			background: var(--color-surface-base);
+			color: var(--color-text-primary);
 			font-family: sans-serif;
 		}
-
-		html, body, #test-root { margin: 0; }
-		body { background: #f7f4ef; }
 		.reaction-page { padding: 32px; max-width: 520px; }
 		.reaction-page h1 { margin: 0 0 16px; font-size: 16px; font-weight: 600; }
 	</style>

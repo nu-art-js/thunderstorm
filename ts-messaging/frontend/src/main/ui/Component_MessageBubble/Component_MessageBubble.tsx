@@ -1,3 +1,4 @@
+import type {ReactNode} from 'react';
 import {Button, ComponentSync} from '@nu-art/thunder-widgets';
 import type {UniqueId} from '@nu-art/ts-common';
 import type {DB_Message, DB_MessageReaction} from '@nu-art/ts-messaging-shared';
@@ -19,6 +20,7 @@ type Props = {
 	onReplyClick?: (messageId: string) => void;
 	resolveSenderLabel?: ResolveSenderLabel;
 	viewerAccountId?: UniqueId;
+	body?: ReactNode;
 };
 
 type State = {
@@ -29,6 +31,7 @@ type State = {
 	onReplyClick?: Props['onReplyClick'];
 	resolveSenderLabel?: ResolveSenderLabel;
 	viewerAccountId?: UniqueId;
+	body?: ReactNode;
 };
 
 export class Component_MessageBubble
@@ -42,6 +45,7 @@ export class Component_MessageBubble
 		state.onReplyClick = nextProps.onReplyClick;
 		state.resolveSenderLabel = nextProps.resolveSenderLabel;
 		state.viewerAccountId = nextProps.viewerAccountId;
+		state.body = nextProps.body;
 		return state;
 	}
 
@@ -87,7 +91,7 @@ export class Component_MessageBubble
 						<span className="ts-messaging__bubble__time">{timestamp}</span>
 					</div>
 
-					{message.text && <div className="ts-messaging__bubble__text">{message.text}</div>}
+					{this.state.body ?? (message.text && <div className="ts-messaging__bubble__text">{message.text}</div>)}
 
 					{message.attachments && message.attachments.length > 0 && (
 						<div className="ts-messaging__bubble__attachments">
@@ -104,6 +108,7 @@ export class Component_MessageBubble
 									key={group.emoji}
 									variant="text"
 									className={`ts-messaging__bubble__reaction${group.viewerSelected ? ' selected' : ''}`}
+									aria-label={`${group.emoji} ${group.count}`}
 									onClick={this.onReactionChip(group.emoji, group.viewerSelected)}
 									disabled={!this.state.onToggleReaction}
 								>
@@ -116,6 +121,7 @@ export class Component_MessageBubble
 									key={`quick-${emoji}`}
 									variant="text"
 									className="ts-messaging__bubble__reaction add"
+									aria-label={`React ${emoji}`}
 									onClick={this.onReactionChip(emoji, false)}
 								>
 									<span className="ts-messaging__bubble__reaction-emoji">{emoji}</span>

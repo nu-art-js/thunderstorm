@@ -1,4 +1,18 @@
 .ts-messaging__row {
+	--ts-messaging--bubble-mine-bg: var(--color-surface-overlay);
+	--ts-messaging--bubble-mine-text: var(--color-text-primary);
+	--ts-messaging--bubble-theirs-bg: var(--color-surface-raised);
+	--ts-messaging--bubble-theirs-border: var(--color-border);
+	--ts-messaging--bubble-theirs-text: var(--color-text-primary);
+	--ts-messaging--bubble-gap: 8px;
+	--ts-messaging--bubble-max-width: 420px;
+	--ts-messaging--bubble-padding: 10px 12px;
+	--ts-messaging--bubble-radius: 12px;
+	--ts-messaging--font-size-meta: 12px;
+	--ts-messaging--font-size: 14.5px;
+	--ts-messaging--sender: var(--color-text-primary);
+	--ts-messaging--time: var(--color-text-muted);
+	--ts-messaging--attachment-bg: var(--color-surface-input);
 	width: 100%;
 	display: flex;
 
@@ -98,26 +112,36 @@
 		align-items: center;
 	}
 
-	&__reaction {
+	&__reaction.ts-button {
+		--ts-button--min-height: 26px;
 		--ts-button--min-width: 0;
+		--ts-button--padding: 0 8px;
+		--ts-button--radius: 999px;
+		--ts-button--border-width: 1px;
+		--ts-button--content-gap: 4px;
+		--ts-button--content-font-size: 13px;
+		--ts-button--ghost-text: var(--color-text-primary);
 		display: inline-flex;
 		align-items: center;
-		gap: var(--space-xs);
-		padding: 0 var(--space-sm);
-		border-radius: var(--ts-messaging--bubble-radius);
-		background: var(--ts-messaging--attachment-bg);
+		justify-content: center;
+		height: 26px;
+		overflow: visible;
+		background: var(--color-surface-input);
+		border-color: var(--color-border);
+		color: var(--color-text-primary);
 
 		&.selected {
-			outline: 1px solid var(--ts-messaging--sender);
-		}
-
-		&.add {
-			opacity: 0.85;
+			border-color: var(--color-border-hi);
 		}
 	}
 
 	&__reaction-emoji {
-		font-size: var(--ts-messaging--font-size-meta);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 16px;
+		height: 16px;
+		font-size: 15px;
 		line-height: 1;
 	}
 
