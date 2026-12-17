@@ -604,18 +604,24 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 			.setUID(`${config.key}-vite`)
 			.cd(config.fullPath);
 
-		let pid = 0;
-		let exited: {code: number; output: string} | undefined;
+		const server: {pid: number; exited?: {code: number; output: string}} = {pid: 0};
 		const terminated = this.executeAsyncCommando(
 			commando,
 			`${quoteShell(this.npmCommand('vite'))} --config ${quoteShell(viteConfig)} --port ${port} --host 127.0.0.1 --strictPort`,
 			(stdout, stderr, exitCode) => {
-				exited = {code: exitCode, output: `${stdout}\n${stderr}`};
+				server.exited = {code: exitCode, output: `${stdout}\n${stderr}`};
 			},
 			found => {
-				pid = found;
+				server.pid = found;
 			},
 		);
+
+		const viteExit = () => {
+			const failure = server.exited;
+			if (!failure)
+				return;
+			throw new BadImplementationException(`Vite test server on port ${port} exited ${failure.code} before it was ready\n${failure.output}`);
+		};
 
 		let stopped = false;
 		const stop = async () => {
@@ -625,28 +631,26 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 			this.playwrightVite = undefined;
 			this.unregisterTerminatable(stop);
 			this.releaseReservedHostPorts([port]);
-			if (pid)
-				await commando.killSubprocess(pid).catch(() => undefined);
+			if (server.pid)
+				await commando.killSubprocess(server.pid).catch(() => undefined);
 			await terminated.catch(() => undefined);
 		};
 		this.registerTerminatable(stop);
 
 		const deadline = Date.now() + 60_000;
 		try {
-			while (!pid && !exited && Date.now() < deadline)
+			while (!server.pid && !server.exited && Date.now() < deadline)
 				await this.interruptibleSleep(50);
 
 			while (Date.now() < deadline) {
-				if (exited)
-					throw new BadImplementationException(`Vite test server on port ${port} exited ${exited.code} before it was ready\n${exited.output}`);
+				viteExit();
 
 				try {
 					const response = await fetch(`http://127.0.0.1:${port}/`);
 					if (response.status < 500) {
 						await fetch(`http://127.0.0.1:${port}/src/test/index.html`).catch(() => undefined);
 						await this.interruptibleSleep(1000);
-						if (exited)
-							throw new BadImplementationException(`Vite test server on port ${port} exited ${exited.code} before it was ready\n${exited.output}`);
+						viteExit();
 						this.playwrightVite = {port, playwrightConfig, stop};
 						this.logInfo(`Vite test server for ${config.key} on port ${port}`);
 						return;
