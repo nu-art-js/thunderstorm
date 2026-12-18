@@ -315,8 +315,20 @@ export class ModuleBE_OAuthServer_Class
 		const accountId = MemKey_AccountId.get();
 		this.logInfo(`  grant resource=${grant.resource ?? 'none'} binder=${binder.constructor.name} accountId=${accountId}`);
 		const context = await binder.loadConsentContext(accountId, grant.resource);
-		this.logInfo(`  consent context loaded: kind=${(context as {kind?: string}).kind ?? 'unknown'}`);
-		return context;
+		// Same client-row read as complete-authorization: the row is written before a reader list exists.
+		const oauthClient = (await ModuleBE_OAuthClientDB.query.unManipulatedQuery({where: {clientId: grant.clientId}, limit: 1}))[0];
+		let returnHost: string | undefined;
+		try {
+			returnHost = new URL(grant.redirectUri).host;
+		} catch (err: unknown) {
+			this.logWarning(`consent return host: ${grant.redirectUri}`, err as Error);
+		}
+		this.logInfo(`  consent context loaded: kind=${(context as {kind?: string}).kind ?? 'unknown'} client=${oauthClient?.name ?? 'none'}`);
+		return {
+			...context,
+			...(oauthClient?.name ? {clientName: oauthClient.name} : {}),
+			...(returnHost ? {returnHost} : {}),
+		};
 	}
 
 	@ApiHandler(ApiDef_OAuth.completeAuthorization)
