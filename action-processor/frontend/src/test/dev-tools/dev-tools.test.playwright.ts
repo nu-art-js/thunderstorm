@@ -86,14 +86,19 @@ test('a running flow shows the doing step after refresh, and confirm lists destr
 	await expect(prepare.getByText('Doing')).toBeVisible();
 	await expect(prepare.getByText('Set permissions', {exact: true})).toBeVisible();
 	await expect(prepare.getByText('Running · step 2 of 3')).toBeVisible();
-	await page.screenshot({path: resolve(dist, '00-running-doing-step.png'), fullPage: true});
+	const actions = page.getByRole('region', {name: 'Actions'});
+	await expect(actions.getByRole('button', {name: /Prepare a project/})).toContainText('Running · step 2 of 3');
+	await expect(actions.getByRole('button', {name: /Knowledge access restamp/})).toContainText('Not run here');
+	await expect(actions.getByRole('button', {name: /Knowledge forest/})).toContainText('Failed at step 3');
+	await expect(actions.getByRole('button', {name: /Repair access/})).toContainText('Done · Dec 17');
+	await expect(actions.getByRole('button', {name: /MCP orphan service accounts/})).toContainText('Done · Dec 2');
+	await page.screenshot({path: resolve(dist, '00-list-running-failed-last-run.png'), fullPage: true});
 
 	await page.reload();
 	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
 	await expect(page.getByRole('region', {name: 'Prepare a project'}).getByText('Doing')).toBeVisible();
 	await page.screenshot({path: resolve(dist, '01-running-after-refresh.png'), fullPage: true});
 
-	const actions = page.getByRole('region', {name: 'Actions'});
 	await expect(actions.getByRole('button', {name: /Create ACL group/})).toHaveCount(0);
 	await actions.getByRole('button', {name: /Repair access/}).click();
 	const repair = page.getByRole('region', {name: 'Repair access'});
@@ -109,17 +114,37 @@ test('a running flow shows the doing step after refresh, and confirm lists destr
 	await expect(forest.getByRole('button', {name: 'Run all'})).toBeEnabled({timeout: 4000});
 	await forest.getByRole('button', {name: 'Run all'}).click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog.getByText('Drop tables')).toBeVisible();
-	await expect(dialog.getByText('Permissions cleanup')).toBeVisible();
+	await expect(dialog.getByText('Show maintenance banner')).toBeVisible();
+	await expect(dialog.getByText('Copy serving database')).toBeVisible();
+	await expect(dialog.getByText('Drop organization tables')).toBeVisible();
+	await expect(dialog.getByText('Permissions group member cleanup')).toBeVisible();
+	await expect(dialog.getByText('Write new database name')).toBeVisible();
 	await expect(dialog.getByText('Removes data')).toHaveCount(2);
+	await expect(dialog.getByText('One-off: after it finishes, this flow is marked done for this environment.')).toBeVisible();
 	const typed = dialog.getByLabel(/Type .+ to confirm/);
 	await expect(typed).toBeFocused();
 	await expect(typed).toHaveValue('');
-	await expect(dialog.getByRole('button', {name: 'Run 3 steps'})).toBeDisabled();
+	await expect(dialog.getByRole('button', {name: 'Run 5 steps'})).toBeDisabled();
 	const host = new URL(page.url()).host;
 	await typed.fill(host);
-	await expect(dialog.getByRole('button', {name: 'Run 3 steps'})).toBeEnabled();
+	await expect(dialog.getByRole('button', {name: 'Run 5 steps'})).toBeEnabled();
 	await page.screenshot({path: resolve(dist, '03-confirm-lists-destructive-steps.png'), fullPage: true});
+
+	await page.evaluate(() => {
+		document.documentElement.dataset.theme = 'dark';
+	});
+	await page.screenshot({path: resolve(dist, '04-confirm-dark.png'), fullPage: true});
+
+	await page.reload();
+	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
+	await page.evaluate(() => {
+		document.documentElement.dataset.theme = 'dark';
+	});
+	const darkList = page.getByRole('region', {name: 'Actions'});
+	await darkList.getByRole('button', {name: /Prepare a project/}).click();
+	await expect(page.getByRole('region', {name: 'Prepare a project'}).getByText('Running · step 2 of 3')).toBeVisible();
+	await expect(darkList.getByRole('button', {name: /Knowledge forest/})).toContainText('Failed at step 3');
+	await page.screenshot({path: resolve(dist, '05-list-dark.png'), fullPage: true});
 });
 
 test('the tab that starts a flow shows the doing step while the request is still open', async ({page}) => {
@@ -137,10 +162,16 @@ test('the tab that starts a flow shows the doing step while the request is still
 	const seed = page.getByRole('region', {name: 'Seed a project'});
 	await expect(seed.getByRole('button', {name: 'Run all'})).toBeEnabled({timeout: 4000});
 	await seed.getByRole('button', {name: 'Run all'}).click();
+	await expect(seed.getByRole('button', {name: 'Run all'})).toBeDisabled();
+	await expect(seed.getByText('Doing')).toHaveCount(0);
+	await page.screenshot({path: resolve(dist, '04-run-disabled-while-request-open.png'), fullPage: true});
+	await page.evaluate(() => {
+		(window as unknown as {TestPublishRun?: () => void}).TestPublishRun?.();
+	});
 	await expect(seed.getByText('Doing')).toBeVisible();
 	await expect(seed.getByText('Running · step 1 of 1')).toBeVisible();
 	await expect(seed.getByRole('button', {name: 'Run all'})).toBeDisabled();
-	await page.screenshot({path: resolve(dist, '04-flow-progress-while-request-open.png'), fullPage: true});
+	await page.screenshot({path: resolve(dist, '05-flow-progress-while-request-open.png'), fullPage: true});
 	await page.evaluate(() => {
 		(window as unknown as {TestRelease?: () => void}).TestRelease?.();
 	});

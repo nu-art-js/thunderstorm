@@ -72,6 +72,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 	const lastRead = useRef<number | undefined>(undefined);
 	const watchRuns = useRef(false);
 	const pendingRuns = useRef(new Set<string>());
+	const [pendingCount, setPendingCount] = useState(0);
 
 	useEffect(() => {
 		let live = true;
@@ -146,7 +147,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 	const visible = filterDevToolsActions(listed, query, destructiveOnly, hideRan);
 	const groups = groupDevToolsActions(visible);
 	const selected = resolveSelectedAction(listed, visible, selectedKey);
-	const busy = runInProgress(runs);
+	const busy = runInProgress(runs) || pendingCount > 0;
 	const running = selected !== undefined && (runningKey === selected.key || busy);
 	const armed = selected !== undefined && armedKey === selected.key;
 	const runIsEnabled = runEnabled({canRun, running, action: selected, confirm, armed});
@@ -161,6 +162,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 
 	const runKey = (key: string, body: {again?: boolean; retry?: boolean}) => {
 		pendingRuns.current.add(key);
+		setPendingCount(pendingRuns.current.size);
 		watchRuns.current = true;
 		void ModuleFE_ActionProcessor.vv1.execute({key, ...body}).executeSync()
 			.catch((error: unknown) => {
@@ -175,6 +177,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 			})
 			.finally(() => {
 				pendingRuns.current.delete(key);
+				setPendingCount(pendingRuns.current.size);
 				loadRuns();
 			});
 		loadRuns();
@@ -240,9 +243,12 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 	return (
 		<div className="dev-tools" id="dev-tools">
 			<header className="dev-tools__header">
-				<span className="dev-tools__crumb">Backend</span>
-				<h1 className="dev-tools__title">Refactoring Actions</h1>
-				<p className="dev-tools__lede">Registered actions for this environment.</p>
+				<div className="dev-tools__header-copy">
+					<span className="dev-tools__crumb">Dev tools › Backend</span>
+					<h1 className="dev-tools__title">Refactoring Actions</h1>
+					<p className="dev-tools__lede">Flows run on the server. Closing this tab does not stop a run.</p>
+				</div>
+				{environment && <span className="dev-tools__env-pill">{environment}</span>}
 			</header>
 			{phase === 'loading' && <p className="dev-tools__empty">Loading actions.</p>}
 			{phase === 'error' && <p className="dev-tools__empty" role="alert">{loadError}</p>}
