@@ -16,20 +16,23 @@ import {
 } from './permissions-scopes.js';
 
 const adminScopes = [
-	{scope: PermissionScope_PermissionsUI, value: 'view'},
-	{scope: PermissionScope_AccessGroup, value: 'create'},
-	{scope: PermissionScope_AccessGroup, value: 'assign-scope'},
-	{scope: PermissionScope_ServiceAccount, value: 'run'},
-	{scope: PermissionScope_Developer, value: 'run-actions'},
-	{scope: PermissionScope_Collection, value: 'upgrade'},
+	{scope: PermissionScope_PermissionsUI, value: 'view', label: 'Permissions viewers'},
+	{scope: PermissionScope_AccessGroup, value: 'create', label: 'Access group creators'},
+	{scope: PermissionScope_AccessGroup, value: 'assign-scope', label: 'Access group assigners'},
+	{scope: PermissionScope_ServiceAccount, value: 'run', label: 'Service account runners'},
+	{scope: PermissionScope_Developer, value: 'run-actions', label: 'Developer action runners'},
+	{scope: PermissionScope_Collection, value: 'upgrade', label: 'Collection upgraders'},
 ] as const;
 
-/** One group per scope value. Setup upserts these. Permissions Admin is a member of each. */
-export const adminScopeAccessGroups = adminScopes.map(({scope, value}) => {
+/**
+ * One group per scope value. The key stays the scope string, because the group id is hashed from it.
+ * The label is the name a person sees. Setup upserts these. Permissions Admin is a member of each.
+ */
+export const adminScopeAccessGroups = adminScopes.map(({scope, value, label}) => {
 	const key = `${scope.key}:${value}`;
 	return defineAccessGroup({
 		key,
-		label: key,
+		label,
 		memberKeys: ['permissions-admin'],
 		scopes: [{scope, value}],
 	});

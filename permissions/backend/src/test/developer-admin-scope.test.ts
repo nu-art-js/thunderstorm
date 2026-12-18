@@ -72,7 +72,17 @@ describe('developer admin scope', () => {
 			'developer:run-actions',
 			'collection:upgrade',
 		]);
+		const labels = adminScopeAccessGroups.map(group => group.label);
+		expect(labels).to.deep.equal([
+			'Permissions viewers',
+			'Access group creators',
+			'Access group assigners',
+			'Service account runners',
+			'Developer action runners',
+			'Collection upgraders',
+		]);
 		for (const group of adminScopeAccessGroups) {
+			expect(group.label).to.not.equal(group.key);
 			expect(group.memberKeys).to.deep.equal(['permissions-admin']);
 			expect(group.scopes).to.have.length(1);
 			expect(getRegisteredGroupDefinitions().some(registered => registered.key === group.key)).to.equal(true);
