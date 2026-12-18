@@ -26,7 +26,12 @@ const runs: DB_ActionRun[] = [{
 	],
 }];
 
-const harness = window as Window & {TestReady?: boolean; TestRuns?: {runs: DB_ActionRun[]}};
+const harness = window as Window & {
+	TestReady?: boolean;
+	TestRuns?: {runs: DB_ActionRun[]};
+	TestHoldExecute?: boolean;
+	TestRelease?: () => void;
+};
 harness.TestRuns = {runs};
 
 const actions = [
@@ -57,14 +62,39 @@ const actions = [
 		description: 'Copy, drop, then clean up.',
 		steps: ['copy-database', 'drop-tables', 'permissions-cleanup'],
 	},
+	{
+		key: 'seed-a-project',
+		label: 'Seed a project',
+		group: 'Initialization',
+		description: 'Seed the defaults.',
+		steps: ['seed-defaults'],
+	},
 ];
 
 ModuleFE_ActionProcessor.vv1.list = () => ({
 	executeSync: async () => actions,
 });
 
-ModuleFE_ActionProcessor.vv1.execute = () => ({
-	executeSync: async () => undefined,
+ModuleFE_ActionProcessor.vv1.execute = (payload) => ({
+	executeSync: () => new Promise<void>(resolve => {
+		if (!harness.TestHoldExecute) {
+			resolve();
+			return;
+		}
+
+		const startedAt = Date.now();
+		harness.TestRuns!.runs = [{
+			_id: 'run-held' as DB_ActionRun['_id'],
+			_v: '1.0.0',
+			__created: startedAt,
+			__updated: startedAt,
+			actionKey: payload.key,
+			status: 'running',
+			startedAt,
+			steps: [{actionKey: 'seed-defaults', status: 'doing', startedAt}],
+		}];
+		harness.TestRelease = resolve;
+	}),
 });
 
 ModuleFE_ActionProcessor.vv1.stop = () => ({

@@ -5,9 +5,10 @@
  */
 
 import {expect} from 'chai';
+import {ActionRunStaleAfterMs, type DB_ActionRun} from '@nu-art/action-processor-shared';
 import {ApiException, BadImplementationException} from '@nu-art/ts-common';
 import {ModuleBE_ActionProcessor} from '../main/ModuleBE_ActionProcessor.js';
-import {actionRunsForTests, latestMemoryRun, resetActionRunsForTests} from '../main/action-run-store.js';
+import {actionRunsForTests, latestMemoryRun, plantMemoryRunForTests, resetActionRunsForTests} from '../main/action-run-store.js';
 
 function register(declaration: Parameters<typeof ModuleBE_ActionProcessor.registerAction>[0]) {
 	try {
@@ -207,5 +208,99 @@ describe('ActionRun flows', () => {
 		expect(retried?.status).to.equal('done');
 		expect(retried?.steps?.map(step => step.status)).to.deep.equal(['done', 'done']);
 		expect(actionRunsForTests().filter(run => run.actionKey === 'flow-retry')).to.have.length(1);
+	});
+
+	it('a run that has gone quiet no longer blocks, and stop marks it stopped', async () => {
+		const staleId = 'stale-run' as DB_ActionRun['_id'];
+		plantMemoryRunForTests({
+			_id: staleId,
+			_v: '1.0.0',
+			__created: 1,
+			__updated: Date.now() - ActionRunStaleAfterMs - 1_000,
+			actionKey: 'stale-key',
+			status: 'running',
+			startedAt: 1,
+		});
+		register({key: 'stale-key', description: 'Stuck', group: 'Test', processor: async () => {}});
+		register({key: 'after-stale', description: 'Next', group: 'Test', processor: async () => {}});
+
+		await ModuleBE_ActionProcessor.execute({key: 'after-stale'});
+		expect(latestMemoryRun('stale-key')?.status).to.equal('stopped');
+		expect(latestMemoryRun('after-stale')?.status).to.equal('done');
+
+		plantMemoryRunForTests({
+			_id: 'stale-stop' as DB_ActionRun['_id'],
+			_v: '1.0.0',
+			__created: 1,
+			__updated: Date.now() - ActionRunStaleAfterMs - 1_000,
+			actionKey: 'stale-stop-key',
+			status: 'running',
+			startedAt: 2,
+		});
+		register({key: 'stale-stop-key', description: 'Stop stuck', group: 'Test', processor: async () => {}});
+		await ModuleBE_ActionProcessor.stop({key: 'stale-stop-key'});
+		expect(latestMemoryRun('stale-stop-key')?.status).to.equal('stopped');
+	});
+
+	it('skips a one-off step that already ran, and retry does not run it again', async () => {
+		let onceCalls = 0;
+		let fail = true;
+		register({
+			key: 'once-shared',
+			description: 'Once',
+			group: 'Test',
+			once: true,
+			processor: async () => {
+				onceCalls++;
+			},
+		});
+		register({
+			key: 'flaky-before',
+			description: 'Flaky',
+			group: 'Test',
+			processor: async () => {
+				if (fail)
+					throw new Error('not yet');
+			},
+		});
+		register({key: 'after-once', description: 'After', group: 'Test', processor: async () => {}});
+		register({
+			key: 'flow-skip-once',
+			description: 'Skip',
+			group: 'Test',
+			steps: ['once-shared', 'after-once'],
+		});
+		register({
+			key: 'flow-retry-once',
+			description: 'Retry once',
+			group: 'Test',
+			steps: ['flaky-before', 'once-shared'],
+		});
+
+		await ModuleBE_ActionProcessor.execute({key: 'once-shared'});
+		expect(onceCalls).to.equal(1);
+
+		await ModuleBE_ActionProcessor.execute({key: 'flow-skip-once'});
+		expect(onceCalls).to.equal(1);
+		expect(latestMemoryRun('flow-skip-once')?.steps?.map(step => step.status)).to.deep.equal(['done', 'done']);
+
+		try {
+			await ModuleBE_ActionProcessor.execute({key: 'flow-skip-once', again: false});
+			expect.fail('expected the completed one-off to fail the run');
+		} catch (e) {
+			expect(e).to.be.instanceOf(ApiException);
+			expect((e as ApiException).responseCode).to.equal(409);
+		}
+
+		try {
+			await ModuleBE_ActionProcessor.execute({key: 'flow-retry-once'});
+		} catch {
+			// The failed row is what retry continues.
+		}
+		fail = false;
+		await ModuleBE_ActionProcessor.execute({key: 'flow-retry-once', retry: true});
+		expect(onceCalls).to.equal(1);
+		expect(latestMemoryRun('flow-retry-once')?.status).to.equal('done');
+		expect(latestMemoryRun('flow-retry-once')?.steps?.map(step => step.status)).to.deep.equal(['done', 'done']);
 	});
 });

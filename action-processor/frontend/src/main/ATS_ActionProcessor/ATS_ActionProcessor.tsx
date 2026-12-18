@@ -5,7 +5,7 @@
  */
 
 import {useEffect, useRef, useState} from 'react';
-import type {ActionMetaData, DB_ActionRun} from '@nu-art/action-processor-shared';
+import {actionRunIsLive, type ActionMetaData, type DB_ActionRun} from '@nu-art/action-processor-shared';
 import {ModuleFE_ActionProcessor} from '../ModuleFE_ActionProcessor.js';
 import {ModuleFE_ActionRun} from '../_entity/action-run/ModuleFE_ActionRun.js';
 import {DevToolsActionDetail, type DevToolsLogLine} from './DevToolsActionDetail.js';
@@ -18,6 +18,7 @@ import {
 	clearStoredSelection,
 	errorText,
 	filterDevToolsActions,
+	displayedRun,
 	flowListStatus,
 	flowStepNumber,
 	formatClock,
@@ -70,6 +71,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 	const [now, setNow] = useState(() => Date.now());
 	const lastRead = useRef<number | undefined>(undefined);
 	const watchRuns = useRef(false);
+	const pendingRuns = useRef(new Set<string>());
 
 	useEffect(() => {
 		let live = true;
@@ -107,7 +109,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 				setRunsPhase('ready');
 				setLostAt(undefined);
 				lastRead.current = Date.now();
-				watchRuns.current = runInProgress(rows);
+				watchRuns.current = runInProgress(rows) || pendingRuns.current.size > 0;
 			})
 			.catch(() => {
 				if (lastRead.current !== undefined) {
@@ -149,8 +151,8 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 	const armed = selected !== undefined && armedKey === selected.key;
 	const runIsEnabled = runEnabled({canRun, running, action: selected, confirm, armed});
 	const environment = typeof window === 'undefined' ? '' : window.location.host;
-	const selectedRun = selected ? newestRun(runs, selected.key) as DevToolsRun | undefined : undefined;
-	const otherRun = runs.find(run => (run.status === 'running' || run.status === 'stopping') && run.actionKey !== selected?.key);
+	const selectedRun = displayedRun(selected ? newestRun(runs, selected.key) as DevToolsRun | undefined : undefined, now);
+	const otherRun = runs.find(run => run.actionKey !== selected?.key && actionRunIsLive({status: run.status, __updated: run.__updated ?? now}, now));
 	const otherAction = otherRun ? actions.find(action => action.key === otherRun.actionKey) : undefined;
 	const otherProgress = flowStepNumber(otherRun as DevToolsRun | undefined);
 	const strip = otherAction && otherProgress
@@ -158,8 +160,9 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 		: undefined;
 
 	const runKey = (key: string, body: {again?: boolean; retry?: boolean}) => {
+		pendingRuns.current.add(key);
+		watchRuns.current = true;
 		void ModuleFE_ActionProcessor.vv1.execute({key, ...body}).executeSync()
-			.then(() => loadRuns())
 			.catch((error: unknown) => {
 				const clock = formatClock(new Date());
 				setLog(prev => [{
@@ -169,8 +172,12 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 					detail: errorText(error, 'The action failed.'),
 					took: '',
 				}, ...prev]);
+			})
+			.finally(() => {
+				pendingRuns.current.delete(key);
 				loadRuns();
 			});
+		loadRuns();
 	};
 
 	useEffect(() => {
@@ -249,7 +256,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 						hideRan={hideRan}
 						groups={groups}
 						selectedKey={selected?.key}
-						statusFor={action => flowListStatus(action, newestRun(runs, action.key) as DevToolsRun | undefined)}
+						statusFor={action => flowListStatus(action, displayedRun(newestRun(runs, action.key) as DevToolsRun | undefined, now))}
 						onQuery={setQuery}
 						onDestructiveOnly={setDestructiveOnly}
 						onHideRan={setHideRan}

@@ -8,7 +8,7 @@
  */
 
 import {HttpCodes} from '@nu-art/api-types';
-import type {ActionRunStep, DB_ActionRun} from '@nu-art/action-processor-shared';
+import {actionRunIsLive, type ActionRunStep, type DB_ActionRun} from '@nu-art/action-processor-shared';
 
 export const ActionRunAlreadyInProgress = 'A run is already in progress';
 
@@ -55,13 +55,25 @@ function clone<T>(value: T): T {
 	return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function isActive(run: DB_ActionRun): boolean {
-	return run.status === 'running' || run.status === 'stopping';
+/** A row left running by a dead process becomes stopped, so it no longer blocks the next execute. */
+export function settleStaleMemoryRuns(now = Date.now()) {
+	for (const run of memory) {
+		if (run.status !== 'running' && run.status !== 'stopping')
+			continue;
+
+		if (actionRunIsLive(run, now))
+			continue;
+
+		run.status = 'stopped';
+		run.finishedAt = run.finishedAt ?? now;
+		run.__updated = now;
+	}
 }
 
-/** Insert only when no row is running or stopping. Synchronous so a second execute sees the row. */
+/** Insert only when no live row is running or stopping. Synchronous so a second execute sees the row. */
 export function claimMemoryRun(draft: ActionRunDraft): DB_ActionRun {
-	if (memory.some(isActive))
+	settleStaleMemoryRuns();
+	if (memory.some(run => actionRunIsLive(run)))
 		throw HttpCodes._4XX.LOCKED(ActionRunAlreadyInProgress);
 
 	const now = draft.startedAt;
@@ -105,7 +117,13 @@ export function latestMemoryRun(actionKey: string): DB_ActionRun | undefined {
 	return rows[0] ? clone(rows[0]) : undefined;
 }
 
-export function activeMemoryRun(): DB_ActionRun | undefined {
-	const found = memory.find(isActive);
+export function activeMemoryRun(now = Date.now()): DB_ActionRun | undefined {
+	settleStaleMemoryRuns(now);
+	const found = memory.find(run => actionRunIsLive(run, now));
 	return found ? clone(found) : undefined;
+}
+
+/** Test setup for a row whose __updated is already in the past. */
+export function plantMemoryRunForTests(run: DB_ActionRun) {
+	memory.push(clone(run));
 }

@@ -121,3 +121,27 @@ test('a running flow shows the doing step after refresh, and confirm lists destr
 	await expect(dialog.getByRole('button', {name: 'Run 3 steps'})).toBeEnabled();
 	await page.screenshot({path: resolve(dist, '03-confirm-lists-destructive-steps.png'), fullPage: true});
 });
+
+test('the tab that starts a flow shows the doing step while the request is still open', async ({page}) => {
+	mkdirSync(dist, {recursive: true});
+	await page.setViewportSize({width: 1280, height: 900});
+	await page.goto('/src/test/dev-tools-flow/index.html');
+	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
+	await page.evaluate(() => {
+		const harness = window as unknown as {TestRuns: {runs: unknown[]}; TestHoldExecute?: boolean};
+		harness.TestRuns.runs = [];
+		harness.TestHoldExecute = true;
+	});
+	const actions = page.getByRole('region', {name: 'Actions'});
+	await actions.getByRole('button', {name: /Seed a project/}).click();
+	const seed = page.getByRole('region', {name: 'Seed a project'});
+	await expect(seed.getByRole('button', {name: 'Run all'})).toBeEnabled({timeout: 4000});
+	await seed.getByRole('button', {name: 'Run all'}).click();
+	await expect(seed.getByText('Doing')).toBeVisible();
+	await expect(seed.getByText('Running · step 1 of 1')).toBeVisible();
+	await expect(seed.getByRole('button', {name: 'Run all'})).toBeDisabled();
+	await page.screenshot({path: resolve(dist, '04-flow-progress-while-request-open.png'), fullPage: true});
+	await page.evaluate(() => {
+		(window as unknown as {TestRelease?: () => void}).TestRelease?.();
+	});
+});

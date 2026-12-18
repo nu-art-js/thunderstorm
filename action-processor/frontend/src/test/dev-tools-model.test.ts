@@ -15,6 +15,7 @@ import {
 	errorText,
 	filterDevToolsActions,
 	environmentMatches,
+	displayedRun,
 	flowDetailStatus,
 	flowListStatus,
 	formatDuration,
@@ -22,6 +23,7 @@ import {
 	groupDevToolsActions,
 	lastRunLabel,
 	readStoredSelection,
+	runInProgress,
 	recordedRunLabel,
 	resolveSelectedAction,
 	runEnabled,
@@ -140,6 +142,12 @@ const test = async (input: Input): Promise<Result> => {
 		expect(formatElapsed(14_000)).to.equal('0:14');
 		expect(environmentMatches('beamz-staging.com', '')).to.equal(false);
 		expect(environmentMatches('beamz-staging.com', 'beamz-staging.com')).to.equal(true);
+		const fresh = {...running, __updated: Date.now()};
+		expect(runInProgress([fresh])).to.equal(true);
+		const quiet = {...running, __updated: Date.now() - 61 * 60 * 1000};
+		expect(runInProgress([quiet])).to.equal(false);
+		expect(displayedRun(quiet)?.status).to.equal('stopped');
+		expect(flowListStatus(flow, displayedRun(quiet))).to.equal('Stopped');
 	}
 
 	if (input.name === 'error text keeps a message and falls back otherwise') {

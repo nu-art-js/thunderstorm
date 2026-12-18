@@ -5,11 +5,11 @@
  */
 
 import {HttpCodes} from '@nu-art/api-types';
+import {ActionRunStaleAfterMs} from '@nu-art/action-processor-shared';
 import {lockedOperation, ModuleBE_Firebase} from '@nu-art/firebase-backend';
-import {Minute} from '@nu-art/ts-common';
 
 /** Matches the Cloud Run maximum of 60 minutes so a killed action cannot leave the lock held. */
-export const RefactoringActionLockTimeoutMs = 60 * Minute;
+export const RefactoringActionLockTimeoutMs = ActionRunStaleAfterMs;
 
 /** RTDB rejects . # $ [ ] in a path. Example: refactoringActionLockKey('maintenance.set') */
 export function refactoringActionLockKey(actionKey: string): string {

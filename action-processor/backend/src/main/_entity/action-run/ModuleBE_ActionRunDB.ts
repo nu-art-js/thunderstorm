@@ -5,7 +5,7 @@
  */
 
 import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
-import {DBDef_ActionRun, type DB_ActionRun, type DatabaseDef_ActionRun} from '@nu-art/action-processor-shared';
+import {actionRunIsLive, DBDef_ActionRun, type DB_ActionRun, type DatabaseDef_ActionRun} from '@nu-art/action-processor-shared';
 import {bindActionRunPersistence} from '../../action-run-store.js';
 
 export class ModuleBE_ActionRunDB_Class
@@ -26,12 +26,23 @@ export class ModuleBE_ActionRunDB_Class
 				return rows.sort((a, b) => b.startedAt - a.startedAt)[0];
 			},
 			active: async () => {
-				const running = await this.query.where({status: 'running'});
-				if (running[0])
-					return running[0];
+				const open = [
+					...await this.query.where({status: 'running'}),
+					...await this.query.where({status: 'stopping'}),
+				];
+				const now = Date.now();
+				let live: DB_ActionRun | undefined;
+				for (const run of open) {
+					if (actionRunIsLive(run, now)) {
+						live ??= run;
+						continue;
+					}
 
-				const stopping = await this.query.where({status: 'stopping'});
-				return stopping[0];
+					run.status = 'stopped';
+					run.finishedAt = run.finishedAt ?? now;
+					await this.set.item(run);
+				}
+				return live;
 			},
 		});
 	}

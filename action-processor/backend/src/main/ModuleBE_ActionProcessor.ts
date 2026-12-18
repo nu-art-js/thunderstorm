@@ -6,7 +6,7 @@
 
 import {_values, ApiException, BadImplementationException, exists, isErrorOfType, Logger, LogLevel, Module, resolveContent, TypedMap,} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
-import {ApiDef_ActionProcessing, type ActionRunStep, type ApiStruct_ActionProcessing, type DB_ActionRun} from '@nu-art/action-processor-shared';
+import {actionRunIsLive, ApiDef_ActionProcessing, type ActionRunStep, type ApiStruct_ActionProcessing, type DB_ActionRun} from '@nu-art/action-processor-shared';
 import {ApiHandler} from '@nu-art/http-server';
 import {ActionDeclaration} from './types.js';
 import {RAD_SetupProject} from './Action_SetupProject.js';
@@ -94,6 +94,13 @@ export class ModuleBE_ActionProcessor_Class
 		if (!latest || (latest.status !== 'running' && latest.status !== 'stopping'))
 			throw HttpCodes._4XX.CONFLICT('This run is not in progress');
 
+		if (!actionRunIsLive(latest)) {
+			latest.status = 'stopped';
+			latest.finishedAt = latest.finishedAt ?? Date.now();
+			await this.save(latest);
+			return;
+		}
+
 		if (latest.status === 'stopping')
 			return;
 
@@ -166,7 +173,7 @@ export class ModuleBE_ActionProcessor_Class
 
 			const from = this.prepareRetry(latest);
 			const saved = persistence ? await persistence.save(latest) : saveMemoryRun(latest);
-			await this.finish(saved, actionObj, from, data, true);
+			await this.finish(saved, actionObj, from, data, undefined);
 		});
 	}
 
@@ -279,12 +286,20 @@ export class ModuleBE_ActionProcessor_Class
 			if (!step || step.actionKey !== steps[index])
 				throw new BadImplementationException(`Action ${actionKey} step ${steps[index]} is missing from the run`);
 
-			step.status = 'doing';
-			step.startedAt = Date.now();
-			delete step.error;
-			delete step.finishedAt;
-			await this.save(run);
 			try {
+				if (await this.skipCompletedOneOff(steps[index], again)) {
+					step.status = 'done';
+					step.finishedAt = Date.now();
+					delete step.error;
+					await this.save(run);
+					continue;
+				}
+
+				step.status = 'doing';
+				step.startedAt = Date.now();
+				delete step.error;
+				delete step.finishedAt;
+				await this.save(run);
 				await this.runProcessor(steps[index], data, again, steps[index] !== actionKey);
 				run = await this.load(id);
 				const done = run.steps![index];
@@ -317,6 +332,27 @@ export class ModuleBE_ActionProcessor_Class
 		run.finishedAt = Date.now();
 		await this.save(run);
 		return 'stopped';
+	}
+
+	/**
+	 * A one-off step that already succeeded on this environment is marked done and not run again.
+	 * again: true runs it. again: false fails the step.
+	 */
+	private async skipCompletedOneOff(key: string, again: boolean | undefined): Promise<boolean> {
+		const actionObj = this.requireAction(key);
+		if (actionObj.declaration.once !== true || actionObj.declaration.steps)
+			return false;
+
+		if (await this.completedAt(key) === undefined)
+			return false;
+
+		if (again === true)
+			return false;
+
+		if (again === false)
+			throw HttpCodes._4XX.CONFLICT('This action already ran on this environment');
+
+		return true;
 	}
 
 	private async runProcessor(key: string, data: unknown, again: boolean | undefined, lock: boolean) {

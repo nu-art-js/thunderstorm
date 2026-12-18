@@ -4,7 +4,7 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-import type {ActionMetaData} from '@nu-art/action-processor-shared';
+import {actionRunIsLive, type ActionMetaData} from '@nu-art/action-processor-shared';
 
 export type DevToolsAction = ActionMetaData & {
 	label?: string;
@@ -24,6 +24,7 @@ export type DevToolsRun = {
 	status: 'running' | 'stopping' | 'stopped' | 'done' | 'failed';
 	startedAt: number;
 	finishedAt?: number;
+	__updated?: number;
 	steps?: DevToolsRunStep[];
 };
 
@@ -243,8 +244,23 @@ export function newestRun<Run extends {actionKey: string; startedAt: number}>(ru
 	return rows[0];
 }
 
-export function runInProgress(runs: {status: string}[]): boolean {
-	return runs.some(run => run.status === 'running' || run.status === 'stopping');
+/** A running row whose last write is older than the lock window is not in progress. */
+export function runInProgress(runs: {status: string; __updated?: number}[], now = Date.now()): boolean {
+	return runs.some(run => actionRunIsLive({status: run.status, __updated: run.__updated ?? now}, now));
+}
+
+/** The header treats a dead running row as stopped. The stored steps stay as they were written. */
+export function displayedRun<Run extends DevToolsRun>(run: Run | undefined, now = Date.now()): Run | undefined {
+	if (!run || run.__updated === undefined)
+		return run;
+
+	if (actionRunIsLive({status: run.status, __updated: run.__updated}, now))
+		return run;
+
+	if (run.status !== 'running' && run.status !== 'stopping')
+		return run;
+
+	return {...run, status: 'stopped', finishedAt: run.finishedAt ?? run.__updated};
 }
 
 /** 1-based step the status line is talking about. */
