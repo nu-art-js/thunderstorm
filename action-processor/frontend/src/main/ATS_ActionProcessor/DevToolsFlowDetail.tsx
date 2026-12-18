@@ -15,6 +15,7 @@ import {
 	formatDuration,
 	formatElapsed,
 	stepFlowTags,
+	stepRunRequest,
 	type DevToolsAction,
 	type DevToolsRun,
 	type DevToolsRunStep,
@@ -35,13 +36,15 @@ type Props = {
 	onRunAll: () => void;
 	onRetry: () => void;
 	onStop: () => void;
-	onRunStep: (stepKey: string) => void;
+	onRunStep: (stepKey: string, again: boolean) => void;
 	onArm: () => void;
 	onReload: () => void;
 };
 
 export function DevToolsFlowDetail(props: Props) {
 	const [confirm, setConfirm] = useState<{title: string; keys: string[]; onConfirm: () => void} | undefined>();
+	const [armedStep, setArmedStep] = useState<string | undefined>();
+	useEffect(() => setArmedStep(undefined), [props.action.key]);
 	const title = actionTitle(props.action);
 	const steps = props.action.steps ?? [];
 	const status = props.runsPhase === 'loading'
@@ -120,20 +123,32 @@ export function DevToolsFlowDetail(props: Props) {
 							const declared = actionByKey(props.actions, stepKey);
 							const recorded = props.run?.steps?.[index];
 							const stepStatus = recorded?.status ?? 'waiting';
+							const stepName = declared ? actionTitle(declared) : stepKey;
+							const request = stepRunRequest(declared, armedStep === stepKey);
 							return (
 								<li key={`${stepKey}-${index}`} className="dev-tools__step">
 									<div className="dev-tools__step-main">
-										<span className="dev-tools__step-name">{declared ? actionTitle(declared) : stepKey}</span>
+										<span className="dev-tools__step-name">{stepName}</span>
 										<StepChip status={stepStatus} recorded={recorded} now={props.now}/>
 										<button
 											type="button"
 											className="dev-tools__icon-button"
-											aria-label={`Run only ${declared ? actionTitle(declared) : stepKey}`}
-											disabled={!props.canRun || props.busy || props.runsPhase !== 'ready'}
-											onClick={() => start([stepKey], () => props.onRunStep(stepKey))}
+											aria-label={request ? `Run only ${stepName}` : 'Already run'}
+											disabled={!props.canRun || props.busy || props.runsPhase !== 'ready' || !request}
+											onClick={() => {
+												if (!request)
+													return;
+
+												start([stepKey], () => props.onRunStep(stepKey, request.again === true));
+											}}
 										>
 											<PlayIcon/>
 										</button>
+										{!request && props.canRun && !props.busy && props.runsPhase === 'ready' && (
+											<button type="button" className="dev-tools__enable" onClick={() => setArmedStep(stepKey)}>
+												Enable another run
+											</button>
+										)}
 									</div>
 									{stepFlowTags(stepKey, props.action.key, props.actions, props.runs).map(tag => (
 										<span key={tag} className="dev-tools__share">{tag}</span>

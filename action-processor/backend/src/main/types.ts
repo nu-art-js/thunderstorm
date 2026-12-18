@@ -14,7 +14,7 @@ export type ActionDeclaration = {
 	key: string;
 	/** A leaf runs this. A flow lists `steps` instead. An action has one of the two. */
 	processor?: ActionProcessor;
-	/** Registered action keys, in run order. The server walks them. The same key may appear in more than one flow. */
+	/** Registered leaf keys, in run order. Register those leaves before this flow, or registration throws. The server walks them. The same key may appear in more than one flow. */
 	steps?: string[];
 	description: string;
 	group: string;

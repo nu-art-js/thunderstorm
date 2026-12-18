@@ -7,8 +7,10 @@
 import {expect} from 'chai';
 import {ActionRunStaleAfterMs, type DB_ActionRun} from '@nu-art/action-processor-shared';
 import {ApiException, BadImplementationException} from '@nu-art/ts-common';
+import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
 import {ModuleBE_ActionProcessor} from '../main/ModuleBE_ActionProcessor.js';
-import {actionRunsForTests, latestMemoryRun, plantMemoryRunForTests, resetActionRunsForTests} from '../main/action-run-store.js';
+import {assertActionRunServerWrite, withActionRunServerWrite} from '../main/action-run-server-write.js';
+import {actionRunsForTests, claimMemoryRun, latestMemoryRun, patchMemoryRun, plantMemoryRunForTests, progressPatch, readMemoryRun, resetActionRunsForTests} from '../main/action-run-store.js';
 
 function register(declaration: Parameters<typeof ModuleBE_ActionProcessor.registerAction>[0]) {
 	try {
@@ -302,5 +304,122 @@ describe('ActionRun flows', () => {
 		expect(onceCalls).to.equal(1);
 		expect(latestMemoryRun('flow-retry-once')?.status).to.equal('done');
 		expect(latestMemoryRun('flow-retry-once')?.steps?.map(step => step.status)).to.deep.equal(['done', 'done']);
+	});
+
+	it('keeps a stop when the step save still holds the row from before the stop', () => {
+		const run = claimMemoryRun({
+			actionKey: 'race',
+			status: 'running',
+			startedAt: 1,
+			steps: [{actionKey: 'a', status: 'doing', startedAt: 1}],
+		});
+		const stale = readMemoryRun(run._id)!;
+		patchMemoryRun(run._id, {set: {status: 'stopping', stopAfterStep: true}});
+		stale.steps![0].status = 'done';
+		stale.steps![0].finishedAt = 2;
+		patchMemoryRun(run._id, progressPatch(stale));
+
+		const stored = readMemoryRun(run._id);
+		expect(stored?.status).to.equal('stopping');
+		expect(stored?.stopAfterStep).to.equal(true);
+		expect(stored?.steps?.[0].status).to.equal('done');
+	});
+
+	it('a finished single action stays done when stop arrives during it', async () => {
+		let release: () => void = () => {};
+		let started = false;
+		register({
+			key: 'leaf-stop',
+			description: 'Leaf',
+			group: 'Test',
+			once: true,
+			processor: async () => {
+				started = true;
+				await new Promise<void>(resolve => {
+					release = resolve;
+				});
+			},
+		});
+
+		const pending = ModuleBE_ActionProcessor.execute({key: 'leaf-stop'});
+		try {
+			await waitUntil(() => started);
+			await ModuleBE_ActionProcessor.stop({key: 'leaf-stop'});
+			expect(latestMemoryRun('leaf-stop')?.status).to.equal('stopping');
+		} finally {
+			release();
+		}
+		await pending;
+
+		expect(latestMemoryRun('leaf-stop')?.status).to.equal('done');
+		try {
+			await ModuleBE_ActionProcessor.execute({key: 'leaf-stop'});
+			expect.fail('expected the one-off record');
+		} catch (e) {
+			expect(e).to.be.instanceOf(ApiException);
+			expect((e as ApiException).responseCode).to.equal(409);
+		}
+	});
+
+	it('refuses stop and retry when the action is hidden', async () => {
+		register({
+			key: 'hidden-action',
+			description: 'Hidden',
+			group: 'Test',
+			visible: () => false,
+			processor: async () => {},
+		});
+		plantMemoryRunForTests({
+			_id: 'hidden-running' as DB_ActionRun['_id'],
+			_v: '1.0.0',
+			__created: 1,
+			__updated: Date.now(),
+			actionKey: 'hidden-action',
+			status: 'running',
+			startedAt: 1,
+		});
+
+		try {
+			await ModuleBE_ActionProcessor.stop({key: 'hidden-action'});
+			expect.fail('expected stop to be forbidden');
+		} catch (e) {
+			expect(e).to.be.instanceOf(ApiException);
+			expect((e as ApiException).responseCode).to.equal(403);
+		}
+
+		plantMemoryRunForTests({
+			_id: 'hidden-failed' as DB_ActionRun['_id'],
+			_v: '1.0.0',
+			__created: 2,
+			__updated: Date.now(),
+			actionKey: 'hidden-action',
+			status: 'failed',
+			startedAt: 2,
+			error: 'no',
+		});
+		try {
+			await ModuleBE_ActionProcessor.execute({key: 'hidden-action', retry: true});
+			expect.fail('expected retry to be forbidden');
+		} catch (e) {
+			expect(e).to.be.instanceOf(ApiException);
+			expect((e as ApiException).responseCode).to.equal(403);
+		}
+		expect(latestMemoryRun('hidden-action')?.status).to.equal('failed');
+	});
+
+	it('refuses a client write of a run', async () => {
+		await new MemStorage().init(async () => {
+			try {
+				assertActionRunServerWrite();
+				expect.fail('expected a client write to be forbidden');
+			} catch (e) {
+				expect(e).to.be.instanceOf(ApiException);
+				expect((e as ApiException).responseCode).to.equal(403);
+			}
+
+			await withActionRunServerWrite(async () => {
+				assertActionRunServerWrite();
+			});
+		});
 	});
 });

@@ -18,9 +18,11 @@ import {
 	activeMemoryRun,
 	claimMemoryRun,
 	latestMemoryRun,
+	patchMemoryRun,
+	progressPatch,
 	readMemoryRun,
-	saveMemoryRun,
 	type ActionRunDraft,
+	type ActionRunPatch,
 } from './action-run-store.js';
 
 type Action = {
@@ -89,24 +91,20 @@ export class ModuleBE_ActionProcessor_Class
 
 	@ApiHandler(ApiDef_ActionProcessing.vv1.stop)
 	async stop(action: ApiStruct_ActionProcessing['vv1']['stop']['Body']): Promise<void> {
-		this.requireAction(action.key);
+		this.assertVisible(this.requireAction(action.key));
 		const latest = await this.latest(action.key);
 		if (!latest || (latest.status !== 'running' && latest.status !== 'stopping'))
 			throw HttpCodes._4XX.CONFLICT('This run is not in progress');
 
 		if (!actionRunIsLive(latest)) {
-			latest.status = 'stopped';
-			latest.finishedAt = latest.finishedAt ?? Date.now();
-			await this.save(latest);
+			await this.patch(latest._id, {set: {status: 'stopped', finishedAt: latest.finishedAt ?? Date.now()}});
 			return;
 		}
 
 		if (latest.status === 'stopping')
 			return;
 
-		latest.status = 'stopping';
-		latest.stopAfterStep = true;
-		await this.save(latest);
+		await this.patch(latest._id, {set: {status: 'stopping', stopAfterStep: true}});
 	}
 
 	@ApiHandler(ApiDef_ActionProcessing.vv1.list)
@@ -157,6 +155,7 @@ export class ModuleBE_ActionProcessor_Class
 	}
 
 	private async retry(actionObj: Action, data: unknown) {
+		this.assertVisible(actionObj);
 		const key = actionObj.declaration.key;
 		await this.runExclusive(key, async () => {
 			const persistence = actionRunPersistence();
@@ -172,7 +171,7 @@ export class ModuleBE_ActionProcessor_Class
 			}
 
 			const from = this.prepareRetry(latest);
-			const saved = persistence ? await persistence.save(latest) : saveMemoryRun(latest);
+			const saved = await this.writeRun(latest, true);
 			await this.finish(saved, actionObj, from, data, undefined);
 		});
 	}
@@ -248,7 +247,7 @@ export class ModuleBE_ActionProcessor_Class
 			finished.status = 'done';
 			finished.finishedAt = Date.now();
 			delete finished.error;
-			await this.save(finished);
+			await this.writeRun(finished);
 			if (actionObj.declaration.once === true)
 				await markOnceComplete(this, key, finished.finishedAt);
 			this.logWarning(`ACTION '${key}' - SUCCESSFUL`);
@@ -258,7 +257,7 @@ export class ModuleBE_ActionProcessor_Class
 				current.status = 'failed';
 				current.finishedAt = Date.now();
 				current.error = errorMessage(e);
-				await this.save(current);
+				await this.writeRun(current);
 			}
 			this.logError(`ACTION '${key}' - FAILED`, e as Error);
 			if (isErrorOfType(e, ApiException))
@@ -274,7 +273,7 @@ export class ModuleBE_ActionProcessor_Class
 		const steps = declaration.steps;
 		if (!steps) {
 			await this.runProcessor(actionKey, data, again, false);
-			return this.stopIfRequested(id);
+			return 'done';
 		}
 
 		for (let index = fromStep; index < steps.length; index++) {
@@ -291,7 +290,7 @@ export class ModuleBE_ActionProcessor_Class
 					step.status = 'done';
 					step.finishedAt = Date.now();
 					delete step.error;
-					await this.save(run);
+					await this.writeRun(run);
 					continue;
 				}
 
@@ -299,14 +298,14 @@ export class ModuleBE_ActionProcessor_Class
 				step.startedAt = Date.now();
 				delete step.error;
 				delete step.finishedAt;
-				await this.save(run);
+				await this.writeRun(run);
 				await this.runProcessor(steps[index], data, again, steps[index] !== actionKey);
 				run = await this.load(id);
 				const done = run.steps![index];
 				done.status = 'done';
 				done.finishedAt = Date.now();
 				delete done.error;
-				await this.save(run);
+				await this.writeRun(run);
 			} catch (e: unknown) {
 				run = await this.load(id);
 				const failed = run.steps![index];
@@ -315,7 +314,7 @@ export class ModuleBE_ActionProcessor_Class
 				failed.finishedAt = Date.now();
 				run.status = 'failed';
 				run.finishedAt = failed.finishedAt;
-				await this.save(run);
+				await this.writeRun(run);
 				throw e;
 			}
 		}
@@ -330,7 +329,7 @@ export class ModuleBE_ActionProcessor_Class
 
 		run.status = 'stopped';
 		run.finishedAt = Date.now();
-		await this.save(run);
+		await this.writeRun(run);
 		return 'stopped';
 	}
 
@@ -391,12 +390,17 @@ export class ModuleBE_ActionProcessor_Class
 		return run;
 	}
 
-	private async save(run: DB_ActionRun): Promise<DB_ActionRun> {
+	/** Writes the fields this walk changed. A running row does not write `status`, so a stop request stays. */
+	private async writeRun(run: DB_ActionRun, restart = false): Promise<DB_ActionRun> {
+		return this.patch(run._id, progressPatch(run, restart));
+	}
+
+	private async patch(id: DB_ActionRun['_id'], patch: ActionRunPatch): Promise<DB_ActionRun> {
 		const persistence = actionRunPersistence();
 		if (!persistence)
-			return saveMemoryRun(run);
+			return patchMemoryRun(id, patch);
 
-		return persistence.save(run);
+		return persistence.patch(id, patch);
 	}
 }
 

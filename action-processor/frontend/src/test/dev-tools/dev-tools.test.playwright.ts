@@ -145,3 +145,18 @@ test('the tab that starts a flow shows the doing step while the request is still
 		(window as unknown as {TestRelease?: () => void}).TestRelease?.();
 	});
 });
+
+test('running one step that already ran waits for another run to be enabled', async ({page}) => {
+	await page.setViewportSize({width: 1280, height: 900});
+	await page.goto('/src/test/dev-tools-flow/index.html');
+	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
+	await page.evaluate(() => {
+		(window as unknown as {TestRuns: {runs: unknown[]}}).TestRuns.runs = [];
+	});
+	await page.getByRole('region', {name: 'Actions'}).getByRole('button', {name: /Name a project/}).click();
+	const named = page.getByRole('region', {name: 'Name a project'});
+	await expect(named.getByRole('button', {name: 'Enable another run'})).toBeVisible({timeout: 4000});
+	await expect(named.getByRole('button', {name: 'Already run'})).toBeDisabled();
+	await named.getByRole('button', {name: 'Enable another run'}).click();
+	await expect(named.getByRole('button', {name: 'Run only Name the project'})).toBeEnabled();
+});

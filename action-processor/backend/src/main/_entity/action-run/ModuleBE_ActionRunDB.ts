@@ -6,7 +6,8 @@
 
 import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
 import {actionRunIsLive, DBDef_ActionRun, type DB_ActionRun, type DatabaseDef_ActionRun} from '@nu-art/action-processor-shared';
-import {bindActionRunPersistence} from '../../action-run-store.js';
+import {bindActionRunPersistence, type ActionRunPatch} from '../../action-run-store.js';
+import {assertActionRunServerWrite, withActionRunServerWrite} from '../../action-run-server-write.js';
 
 export class ModuleBE_ActionRunDB_Class
 	extends ModuleBE_BaseDB<DatabaseDef_ActionRun> {
@@ -18,8 +19,9 @@ export class ModuleBE_ActionRunDB_Class
 	init() {
 		super.init();
 		bindActionRunPersistence({
-			insert: async (item) => this.create.item(item),
-			save: async (item) => this.set.item(item),
+			insert: async (item) => withActionRunServerWrite(() => this.create.item(item)),
+			save: async (item) => withActionRunServerWrite(() => this.set.item(item)),
+			patch: async (id, patch) => this.patchRun(id, patch),
 			get: async (id) => this.query.unique(id as DB_ActionRun['_id']),
 			latest: async (actionKey) => {
 				const rows = await this.query.where({actionKey});
@@ -40,11 +42,27 @@ export class ModuleBE_ActionRunDB_Class
 
 					run.status = 'stopped';
 					run.finishedAt = run.finishedAt ?? now;
-					await this.set.item(run);
+					await this.patchRun(run._id, {set: {status: 'stopped', finishedAt: run.finishedAt}});
 				}
 				return live;
 			},
 		});
+	}
+
+	protected async preWriteProcessing() {
+		assertActionRunServerWrite();
+	}
+
+	async canDeleteItems(_dbItems: DatabaseDef_ActionRun['dbType'][]) {
+		assertActionRunServerWrite();
+	}
+
+	private patchRun(id: string, patch: ActionRunPatch): Promise<DB_ActionRun> {
+		const unset = patch.unset ?? [];
+		return withActionRunServerWrite(() => this.collection.update.item(id as DB_ActionRun['_id'], {
+			...(patch.set ? {$set: patch.set} : {}),
+			...(unset.length > 0 ? {$unset: Object.fromEntries(unset.map(key => [key, '']))} : {}),
+		}));
 	}
 }
 

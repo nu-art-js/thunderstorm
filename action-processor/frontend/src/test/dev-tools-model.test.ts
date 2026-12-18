@@ -24,6 +24,7 @@ import {
 	lastRunLabel,
 	readStoredSelection,
 	runInProgress,
+	stepRunRequest,
 	recordedRunLabel,
 	resolveSelectedAction,
 	runEnabled,
@@ -148,6 +149,10 @@ const test = async (input: Input): Promise<Result> => {
 		expect(runInProgress([quiet])).to.equal(false);
 		expect(displayedRun(quiet)?.status).to.equal('stopped');
 		expect(flowListStatus(flow, displayedRun(quiet))).to.equal('Stopped');
+		const onceStep: DevToolsAction = {...setup, key: 'name-the-project', once: true, completedAt: 1};
+		expect(stepRunRequest(onceStep, false)).to.equal(undefined);
+		expect(stepRunRequest(onceStep, true)).to.deep.equal({again: true});
+		expect(stepRunRequest(setup, false)).to.deep.equal({});
 	}
 
 	if (input.name === 'error text keeps a message and falls back otherwise') {

@@ -280,7 +280,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 							onStop={() => {
 								void ModuleFE_ActionProcessor.vv1.stop({key: selected.key}).executeSync().then(() => loadRuns()).catch(() => loadRuns());
 							}}
-							onRunStep={stepKey => runKey(stepKey, {})}
+							onRunStep={(stepKey, again) => runKey(stepKey, again ? {again: true} : {})}
 							onArm={() => setArmedKey(selected.key)}
 							onReload={loadRuns}
 						/>

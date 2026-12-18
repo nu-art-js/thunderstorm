@@ -69,6 +69,21 @@ const actions = [
 		description: 'Seed the defaults.',
 		steps: ['seed-defaults'],
 	},
+	{
+		key: 'name-the-project',
+		label: 'Name the project',
+		group: 'Initialization',
+		description: 'Name it once.',
+		once: true,
+		completedAt: 1,
+	},
+	{
+		key: 'name-a-project',
+		label: 'Name a project',
+		group: 'Initialization',
+		description: 'Name the project.',
+		steps: ['name-the-project'],
+	},
 ];
 
 ModuleFE_ActionProcessor.vv1.list = () => ({
