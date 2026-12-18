@@ -104,7 +104,7 @@ export class ModuleBE_ActionProcessor_Class
 		if (latest.status === 'stopping')
 			return;
 
-		await this.patch(latest._id, {set: {status: 'stopping', stopAfterStep: true}});
+		await this.patch(latest._id, {set: {status: 'stopping', stopAfterStep: true}, onlyWhenStatus: 'running'});
 	}
 
 	@ApiHandler(ApiDef_ActionProcessing.vv1.list)

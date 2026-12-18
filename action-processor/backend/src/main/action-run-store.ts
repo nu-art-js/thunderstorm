@@ -27,6 +27,8 @@ export type ActionRunDraft = {
 export type ActionRunPatch = {
 	set?: Partial<Pick<DB_ActionRun, 'status' | 'finishedAt' | 'stopAfterStep' | 'error' | 'steps'>>;
 	unset?: Array<'finishedAt' | 'stopAfterStep' | 'error'>;
+	/** Apply the patch only while the stored row still has this status. A miss leaves the row untouched. */
+	onlyWhenStatus?: DB_ActionRun['status'];
 };
 
 export type ActionRunPersistence = {
@@ -146,6 +148,9 @@ export function patchMemoryRun(id: string, patch: ActionRunPatch): DB_ActionRun 
 	const stored = memory.find(run => run._id === id);
 	if (!stored)
 		throw new BadImplementationException(`Action run ${id} disappeared`);
+
+	if (patch.onlyWhenStatus && stored.status !== patch.onlyWhenStatus)
+		return clone(stored);
 
 	for (const key of patch.unset ?? [])
 		delete stored[key];

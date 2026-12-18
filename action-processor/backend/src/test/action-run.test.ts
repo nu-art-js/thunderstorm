@@ -306,6 +306,29 @@ describe('ActionRun flows', () => {
 		expect(latestMemoryRun('flow-retry-once')?.steps?.map(step => step.status)).to.deep.equal(['done', 'done']);
 	});
 
+	it('a stop that lands after the row is finished leaves it finished', () => {
+		const run = claimMemoryRun({
+			actionKey: 'late-stop',
+			status: 'running',
+			startedAt: 1,
+			steps: [{actionKey: 'a', status: 'doing', startedAt: 1}],
+		});
+		const finished = patchMemoryRun(run._id, {set: {status: 'done', finishedAt: 9}});
+		const missed = patchMemoryRun(run._id, {set: {status: 'stopping', stopAfterStep: true}, onlyWhenStatus: 'running'});
+		expect(missed.status).to.equal('done');
+		expect(missed.stopAfterStep).to.equal(undefined);
+		expect(missed.__updated).to.equal(finished.__updated);
+
+		const next = claimMemoryRun({
+			actionKey: 'still-open',
+			status: 'running',
+			startedAt: 2,
+		});
+		const stopping = patchMemoryRun(next._id, {set: {status: 'stopping', stopAfterStep: true}, onlyWhenStatus: 'running'});
+		expect(stopping.status).to.equal('stopping');
+		expect(stopping.stopAfterStep).to.equal(true);
+	});
+
 	it('keeps a stop when the step save still holds the row from before the stop', () => {
 		const run = claimMemoryRun({
 			actionKey: 'race',
