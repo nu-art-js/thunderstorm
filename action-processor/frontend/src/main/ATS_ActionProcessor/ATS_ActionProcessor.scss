@@ -205,10 +205,12 @@
     }
   }
 
-  &__ran {
+  &__ran,
+  &__once {
     flex-shrink: 0;
     color: var(--color-text-muted);
     font-size: var(--font-size-sm, 12px);
+    white-space: nowrap;
   }
 
   &__enable {
@@ -320,9 +322,13 @@
   }
 
   &__description {
+    height: fit-content;
+    min-width: 0;
+    max-width: 100%;
     margin: 0;
     color: var(--color-text-muted-hi);
     line-height: 1.5;
+    white-space: normal;
     overflow-wrap: anywhere;
   }
 
@@ -349,6 +355,13 @@
     background: var(--color-danger-soft);
     color: var(--color-state-danger);
     font-weight: var(--font-weight-medium);
+    white-space: nowrap;
+
+    &--once {
+      border-color: var(--color-border-strong);
+      background: var(--color-surface-input);
+      color: var(--color-text-primary);
+    }
   }
 
   &__form {

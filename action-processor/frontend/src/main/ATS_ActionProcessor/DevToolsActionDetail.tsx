@@ -55,6 +55,7 @@ export function DevToolsActionDetail(props: Props) {
 				<div className="dev-tools__detail-body">
 					<div className="dev-tools__meta">
 						<span className="dev-tools__group-name">{action.group}</span>
+						{action.once && <span className="dev-tools__pill dev-tools__pill--once">One-off</span>}
 						{action.destructive && (
 							<span className="dev-tools__pill">
 								<WarningIcon/>
@@ -118,7 +119,7 @@ export function DevToolsActionDetail(props: Props) {
 							{runLabel}
 						</button>
 					</div>
-					{ran && !props.armed && <p className="dev-tools__note">This one-shot already succeeded here. Enable it to run it again.</p>}
+					{ran && !props.armed && <p className="dev-tools__note">This one-off already succeeded here. Enable it to run it again.</p>}
 					{ran && props.armed && <p className="dev-tools__note">Another run is enabled. A success records it on this environment again.</p>}
 					{!props.canRun && <p className="dev-tools__note">Running an action requires developer:run-actions.</p>}
 				</form>

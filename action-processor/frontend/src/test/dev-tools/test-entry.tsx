@@ -8,6 +8,11 @@ import {ATS_ActionProcessor} from '../../main/ATS_ActionProcessor/index.js';
 
 document.documentElement.dataset.theme = 'light';
 
+// App.scss sets this on every element. The card has to wrap prose anyway.
+const globalNowrap = document.createElement('style');
+globalNowrap.textContent = '* { white-space: nowrap; }';
+document.head.appendChild(globalNowrap);
+
 const actions = [
 	{
 		key: 'setup-project',
@@ -22,6 +27,14 @@ const actions = [
 		group: 'Knowledge',
 		description: 'Restamp every existing knowledge node with the current structural mint bag, or inherit from parent.',
 		destructive: true,
+	},
+	{
+		key: 'knowledge-forest-2026-11',
+		label: 'Knowledge forest 2026-11',
+		group: 'Maintenance',
+		description: 'November 2026 knowledge forest refactor. Show the banner for two minutes, copy the serving database into knowledge-forest-2026-11, drop organization and organization-unit from that database, run the permissions group member cleanup, then write the new database name with the plane still closed.',
+		destructive: true,
+		once: true,
 	},
 ];
 
