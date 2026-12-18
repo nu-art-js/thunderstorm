@@ -9,6 +9,7 @@
 
 import {HttpCodes} from '@nu-art/api-types';
 import {actionRunIsLive, type ActionRunStep, type DB_ActionRun} from '@nu-art/action-processor-shared';
+import {BadImplementationException} from '@nu-art/ts-common';
 
 export const ActionRunAlreadyInProgress = 'A run is already in progress';
 
@@ -22,13 +23,56 @@ export type ActionRunDraft = {
 	steps?: ActionRunStep[];
 };
 
+/** A partial write. Absent fields stay as they are, so a stop flag is not cleared by a step update. */
+export type ActionRunPatch = {
+	set?: Partial<Pick<DB_ActionRun, 'status' | 'finishedAt' | 'stopAfterStep' | 'error' | 'steps'>>;
+	unset?: Array<'finishedAt' | 'stopAfterStep' | 'error'>;
+	/** Apply the patch only while the stored row still has this status. A miss leaves the row untouched. */
+	onlyWhenStatus?: DB_ActionRun['status'];
+};
+
 export type ActionRunPersistence = {
 	insert: (item: ActionRunDraft) => Promise<DB_ActionRun>;
-	save: (item: DB_ActionRun) => Promise<DB_ActionRun>;
+	patch: (id: string, patch: ActionRunPatch) => Promise<DB_ActionRun>;
 	get: (id: string) => Promise<DB_ActionRun | undefined>;
 	latest: (actionKey: string) => Promise<DB_ActionRun | undefined>;
 	active: () => Promise<DB_ActionRun | undefined>;
 };
+
+/**
+ * Fields a walk may write from the row it holds.
+ * A `running` status is left out, so a stop that landed after the read is not put back.
+ * `stopAfterStep` is written only when this row is the one requesting the stop.
+ */
+export function progressPatch(run: DB_ActionRun, restart = false): ActionRunPatch {
+	if (restart) {
+		return {
+			set: {
+				status: 'running',
+				...(run.steps ? {steps: run.steps} : {}),
+			},
+			unset: ['finishedAt', 'error', 'stopAfterStep'],
+		};
+	}
+
+	const set: NonNullable<ActionRunPatch['set']> = {};
+	if (run.status !== 'running')
+		set.status = run.status;
+
+	if (run.steps)
+		set.steps = run.steps;
+
+	if (run.finishedAt !== undefined)
+		set.finishedAt = run.finishedAt;
+
+	if (run.error)
+		set.error = run.error;
+
+	if (run.stopAfterStep)
+		set.stopAfterStep = true;
+
+	return {set};
+}
 
 const memory: DB_ActionRun[] = [];
 let sequence = 0;
@@ -99,16 +143,38 @@ export function readMemoryRun(id: string): DB_ActionRun | undefined {
 	return found ? clone(found) : undefined;
 }
 
-export function saveMemoryRun(run: DB_ActionRun): DB_ActionRun {
-	const index = memory.findIndex(row => row._id === run._id);
-	const next = clone(run);
-	next.__updated = Date.now();
-	if (index < 0)
-		memory.push(next);
-	else
-		memory[index] = next;
+export function patchMemoryRun(id: string, patch: ActionRunPatch): DB_ActionRun {
+	const stored = memory.find(run => run._id === id);
+	if (!stored)
+		throw new BadImplementationException(`Action run ${id} disappeared`);
 
-	return clone(next);
+	if (patch.onlyWhenStatus && stored.status !== patch.onlyWhenStatus)
+		return clone(stored);
+
+	for (const key of patch.unset ?? [])
+		delete stored[key];
+
+	const set = patch.set;
+	if (set?.status !== undefined)
+		stored.status = set.status;
+
+	if (set?.finishedAt !== undefined)
+		stored.finishedAt = set.finishedAt;
+
+	if (set?.stopAfterStep === true)
+		stored.stopAfterStep = true;
+
+	if (set?.error !== undefined)
+		stored.error = set.error;
+
+	if (set?.steps)
+		stored.steps = clone(set.steps);
+
+	if (stored.stopAfterStep && stored.status === 'running')
+		stored.status = 'stopping';
+
+	stored.__updated = Date.now();
+	return clone(stored);
 }
 
 export function latestMemoryRun(actionKey: string): DB_ActionRun | undefined {

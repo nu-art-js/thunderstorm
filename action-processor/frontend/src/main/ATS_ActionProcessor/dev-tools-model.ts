@@ -151,6 +151,20 @@ export function alreadyRan(action: DevToolsAction | undefined): boolean {
 }
 
 /**
+ * What "run this step" sends.
+ * A one-off that already ran sends nothing until Enable another run, then `{again: true}`.
+ */
+export function stepRunRequest(action: DevToolsAction | undefined, armed: boolean): {again?: boolean} | undefined {
+	if (!alreadyRan(action))
+		return {};
+
+	if (!armed)
+		return undefined;
+
+	return {again: true};
+}
+
+/**
  * Clock for a recorded success. Example: recordedRunLabel(undefined) is "Not run on this environment".
  * Example: recordedRunLabel(1_700_000_000_000) starts with "Ran ".
  */

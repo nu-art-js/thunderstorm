@@ -32,35 +32,27 @@ export function DevToolsActionList(props: Props) {
 						className="dev-tools__search-input"
 						type="search"
 						value={props.query}
-						placeholder={`Search ${props.total} actions`}
-						aria-label="Search actions"
+						placeholder="Search flows and steps"
+						aria-label="Search flows and steps"
 						onChange={event => props.onQuery(event.target.value)}
 					/>
 				</label>
-				<div className="dev-tools__switch-row">
-					<span id="dev-tools-destructive-only">Destructive only</span>
+				<div className="dev-tools__filters">
 					<button
 						type="button"
-						role="switch"
-						className={props.destructiveOnly ? 'dev-tools__switch dev-tools__switch--on' : 'dev-tools__switch'}
-						aria-checked={props.destructiveOnly}
-						aria-labelledby="dev-tools-destructive-only"
+						className={props.destructiveOnly ? 'dev-tools__filter dev-tools__filter--on' : 'dev-tools__filter'}
+						aria-pressed={props.destructiveOnly}
 						onClick={() => props.onDestructiveOnly(!props.destructiveOnly)}
 					>
-						<span className="dev-tools__switch-knob"/>
+						Removes data
 					</button>
-				</div>
-				<div className="dev-tools__switch-row">
-					<span id="dev-tools-hide-ran">Hide ran</span>
 					<button
 						type="button"
-						role="switch"
-						className={props.hideRan ? 'dev-tools__switch dev-tools__switch--on' : 'dev-tools__switch'}
-						aria-checked={props.hideRan}
-						aria-labelledby="dev-tools-hide-ran"
+						className={props.hideRan ? 'dev-tools__filter dev-tools__filter--on' : 'dev-tools__filter'}
+						aria-pressed={props.hideRan}
 						onClick={() => props.onHideRan(!props.hideRan)}
 					>
-						<span className="dev-tools__switch-knob"/>
+						Hide finished
 					</button>
 				</div>
 			</div>
@@ -87,10 +79,12 @@ export function DevToolsActionList(props: Props) {
 									aria-current={selected ? 'true' : undefined}
 									onClick={() => props.onSelect(action.key)}
 								>
-									<span className="dev-tools__action-name">{title}</span>
-									{status && <span className="dev-tools__action-status">{status}</span>}
+									<StatusMark status={status}/>
+									<span className="dev-tools__action-copy">
+										<span className="dev-tools__action-name">{title}</span>
+										{status && <span className="dev-tools__action-status">{status}</span>}
+									</span>
 									{action.once && !ran && !status && <span className="dev-tools__once">One-off</span>}
-									{ran && <span className="dev-tools__ran">Ran</span>}
 									{action.destructive && <WarningIcon/>}
 								</button>
 							);
@@ -100,6 +94,23 @@ export function DevToolsActionList(props: Props) {
 			</div>
 		</section>
 	);
+}
+
+function StatusMark(props: {status?: string}) {
+	const status = props.status;
+	if (!status)
+		return null;
+
+	if (status.startsWith('Failed'))
+		return <span className="dev-tools__mark dev-tools__mark--failed" aria-hidden="true">×</span>;
+
+	if (status.startsWith('Done'))
+		return <span className="dev-tools__mark dev-tools__mark--done" aria-hidden="true">✓</span>;
+
+	if (status.startsWith('Running') || status.startsWith('Stopping'))
+		return <span className="dev-tools__mark dev-tools__mark--running" aria-hidden="true"/>;
+
+	return <span className="dev-tools__mark dev-tools__mark--idle" aria-hidden="true"/>;
 }
 
 function SearchIcon() {
