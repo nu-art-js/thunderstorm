@@ -14,7 +14,11 @@ import {
 	DevToolsSelectedActionKey,
 	errorText,
 	filterDevToolsActions,
+	environmentMatches,
+	flowDetailStatus,
+	flowListStatus,
 	formatDuration,
+	formatElapsed,
 	groupDevToolsActions,
 	lastRunLabel,
 	readStoredSelection,
@@ -103,6 +107,41 @@ const test = async (input: Input): Promise<Result> => {
 		expect(runEnabled({canRun: true, running: false, action: undefined, confirm: ''})).to.equal(false);
 	}
 
+	if (input.name === 'a flow status follows the newest run') {
+		const flow: DevToolsAction = {...setup, key: 'prepare', label: 'Prepare a project', steps: ['a', 'b', 'c']};
+		expect(flowListStatus(flow, undefined)).to.equal('Not run here');
+		expect(flowDetailStatus(flow, undefined)).to.equal('Not run on this environment');
+		const running = {
+			actionKey: 'prepare',
+			status: 'running' as const,
+			startedAt: 1,
+			steps: [
+				{actionKey: 'a', status: 'done' as const, startedAt: 1, finishedAt: 2},
+				{actionKey: 'b', status: 'doing' as const, startedAt: 2},
+				{actionKey: 'c', status: 'waiting' as const},
+			],
+		};
+		expect(flowListStatus(flow, running)).to.equal('Running · step 2 of 3');
+		expect(flowDetailStatus(flow, running)).to.equal('Running · step 2 of 3');
+		const failedAt = Date.UTC(2026, 11, 17, 15, 4);
+		const failed = {
+			actionKey: 'prepare',
+			status: 'failed' as const,
+			startedAt: 1,
+			finishedAt: failedAt,
+			steps: [
+				{actionKey: 'a', status: 'done' as const},
+				{actionKey: 'b', status: 'done' as const},
+				{actionKey: 'c', status: 'failed' as const, error: 'Lock timeout'},
+			],
+		};
+		expect(flowListStatus(flow, failed)).to.equal('Failed at step 3');
+		expect(flowDetailStatus(flow, failed)).to.equal('Stopped · step 3 failed at 15:04');
+		expect(formatElapsed(14_000)).to.equal('0:14');
+		expect(environmentMatches('beamz-staging.com', '')).to.equal(false);
+		expect(environmentMatches('beamz-staging.com', 'beamz-staging.com')).to.equal(true);
+	}
+
 	if (input.name === 'error text keeps a message and falls back otherwise') {
 		expect(errorText(new Error('denied'), 'The action list failed.')).to.equal('denied');
 		expect(errorText('  offline  ', 'The action list failed.')).to.equal('offline');
@@ -156,6 +195,7 @@ describe('Dev Tools view model', () => {
 	it('a recorded one-shot stays visible until hide ran, and run waits for enable', runTestCase({input: {name: 'a recorded one-shot stays visible until hide ran, and run waits for enable'}, result: {ok: true}}));
 	it('groups keep arrival order and counts', runTestCase({input: {name: 'groups keep arrival order and counts'}, result: {ok: true}}));
 	it('a destructive action runs only after the title is typed', runTestCase({input: {name: 'a destructive action runs only after the title is typed'}, result: {ok: true}}));
+	it('a flow status follows the newest run', runTestCase({input: {name: 'a flow status follows the newest run'}, result: {ok: true}}));
 	it('error text keeps a message and falls back otherwise', runTestCase({input: {name: 'error text keeps a message and falls back otherwise'}, result: {ok: true}}));
 	it('a stored selection survives and a missing key falls back', runTestCase({input: {name: 'a stored selection survives and a missing key falls back'}, result: {ok: true}}));
 });

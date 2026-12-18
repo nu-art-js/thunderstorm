@@ -76,3 +76,48 @@ test('dev tools lists registered actions, keeps the last selection, and follows 
 	await expect(page.getByText('The catalog is empty.')).toBeVisible();
 	await page.screenshot({path: resolve(dist, '07-dev-tools-empty.png'), fullPage: true});
 });
+
+test('a running flow shows the doing step after refresh, and confirm lists destructive steps', async ({page}) => {
+	mkdirSync(dist, {recursive: true});
+	await page.setViewportSize({width: 1280, height: 900});
+	await page.goto('/src/test/dev-tools-flow/index.html');
+	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
+	const prepare = page.getByRole('region', {name: 'Prepare a project'});
+	await expect(prepare.getByText('Doing')).toBeVisible();
+	await expect(prepare.getByText('Set permissions', {exact: true})).toBeVisible();
+	await expect(prepare.getByText('Running · step 2 of 3')).toBeVisible();
+	await page.screenshot({path: resolve(dist, '00-running-doing-step.png'), fullPage: true});
+
+	await page.reload();
+	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
+	await expect(page.getByRole('region', {name: 'Prepare a project'}).getByText('Doing')).toBeVisible();
+	await page.screenshot({path: resolve(dist, '01-running-after-refresh.png'), fullPage: true});
+
+	const actions = page.getByRole('region', {name: 'Actions'});
+	await expect(actions.getByRole('button', {name: /Create ACL group/})).toHaveCount(0);
+	await actions.getByRole('button', {name: /Repair access/}).click();
+	const repair = page.getByRole('region', {name: 'Repair access'});
+	await expect(repair.getByRole('button', {name: 'Run all'})).toBeDisabled();
+	await expect(repair.getByText('Running in Prepare a project')).toBeVisible();
+	await page.screenshot({path: resolve(dist, '02-other-flow-run-disabled.png'), fullPage: true});
+
+	await page.evaluate(() => {
+		(window as unknown as {TestRuns: {runs: unknown[]}}).TestRuns.runs = [];
+	});
+	await actions.getByRole('button', {name: /Knowledge forest/}).click();
+	const forest = page.getByRole('region', {name: 'Knowledge forest'});
+	await expect(forest.getByRole('button', {name: 'Run all'})).toBeEnabled({timeout: 4000});
+	await forest.getByRole('button', {name: 'Run all'}).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText('Drop tables')).toBeVisible();
+	await expect(dialog.getByText('Permissions cleanup')).toBeVisible();
+	await expect(dialog.getByText('Removes data')).toHaveCount(2);
+	const typed = dialog.getByLabel(/Type .+ to confirm/);
+	await expect(typed).toBeFocused();
+	await expect(typed).toHaveValue('');
+	await expect(dialog.getByRole('button', {name: 'Run 3 steps'})).toBeDisabled();
+	const host = new URL(page.url()).host;
+	await typed.fill(host);
+	await expect(dialog.getByRole('button', {name: 'Run 3 steps'})).toBeEnabled();
+	await page.screenshot({path: resolve(dist, '03-confirm-lists-destructive-steps.png'), fullPage: true});
+});

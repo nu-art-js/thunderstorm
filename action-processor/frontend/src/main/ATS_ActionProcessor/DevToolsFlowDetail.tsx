@@ -1,0 +1,382 @@
+/*
+ * @nu-art/action-processor-frontend — a flow and its newest run
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
+ * Licensed under the Apache License, Version 2.0
+ */
+
+import {useEffect, useRef, useState} from 'react';
+import {
+	actionByKey,
+	actionTitle,
+	alreadyRan,
+	chipWord,
+	environmentMatches,
+	flowDetailStatus,
+	formatDuration,
+	formatElapsed,
+	stepFlowTags,
+	type DevToolsAction,
+	type DevToolsRun,
+	type DevToolsRunStep,
+} from './dev-tools-model.js';
+
+type Props = {
+	action: DevToolsAction;
+	actions: DevToolsAction[];
+	run?: DevToolsRun;
+	runs: DevToolsRun[];
+	environment: string;
+	canRun: boolean;
+	busy: boolean;
+	runsPhase: 'loading' | 'ready' | 'error';
+	lostAt?: number;
+	armed: boolean;
+	now: number;
+	onRunAll: () => void;
+	onRetry: () => void;
+	onStop: () => void;
+	onRunStep: (stepKey: string) => void;
+	onArm: () => void;
+	onReload: () => void;
+};
+
+export function DevToolsFlowDetail(props: Props) {
+	const [confirm, setConfirm] = useState<{title: string; keys: string[]; onConfirm: () => void} | undefined>();
+	const title = actionTitle(props.action);
+	const steps = props.action.steps ?? [];
+	const status = props.runsPhase === 'loading'
+		? 'Reading run state from the server…'
+		: flowDetailStatus(props.action, props.run);
+	const failedIndex = props.run?.steps?.findIndex(step => step.status === 'failed') ?? -1;
+	const ran = alreadyRan(props.action);
+	const buttons = props.runsPhase === 'ready' ? headerButtons(props, failedIndex, ran) : [];
+
+	const start = (keys: string[], onConfirm: () => void) => {
+		const removes = keys.filter(key => actionByKey(props.actions, key)?.destructive === true);
+		if (removes.length === 0) {
+			onConfirm();
+			return;
+		}
+
+		setConfirm({
+			title: keys.length === steps.length ? `Run all ${keys.length} steps of ${title}?` : `Run ${keys.length} ${keys.length === 1 ? 'step' : 'steps'} of ${title}?`,
+			keys,
+			onConfirm,
+		});
+	};
+
+	return (
+		<div className="dev-tools__detail-column">
+			<section className="dev-tools__detail" aria-labelledby="dev-tools-action-title">
+				<div className="dev-tools__detail-body">
+					<div className="dev-tools__meta">
+						<span className="dev-tools__group-name">{props.action.group}</span>
+						{props.action.once && <span className="dev-tools__pill dev-tools__pill--once">One-off</span>}
+					</div>
+					<h2 id="dev-tools-action-title" className="dev-tools__name">{title}</h2>
+					<p className="dev-tools__description">{props.action.description}</p>
+					<p className={statusClass(props.run?.status)} role="status">{status}</p>
+					{props.lostAt !== undefined && (
+						<p className="dev-tools__lost" role="status">
+							Lost contact. Showing state from {clock(props.lostAt)}.
+							<button type="button" className="dev-tools__enable" onClick={props.onReload}>Retry</button>
+						</p>
+					)}
+					{props.runsPhase === 'error' && props.lostAt === undefined && (
+						<p className="dev-tools__lost" role="alert">
+							The run state could not be read.
+							<button type="button" className="dev-tools__enable" onClick={props.onReload}>Retry</button>
+						</p>
+					)}
+					<div className="dev-tools__run-row">
+						{buttons.map(button => (
+							<button
+								key={button.label}
+								type="button"
+								className={button.primary ? 'dev-tools__run' : 'dev-tools__enable'}
+								disabled={button.disabled}
+								onClick={() => {
+									if (button.kind === 'stop') {
+										props.onStop();
+										return;
+									}
+									if (button.kind === 'arm') {
+										props.onArm();
+										return;
+									}
+									start(button.keys, button.run);
+								}}
+							>
+								{button.kind !== 'arm' && button.kind !== 'stop' && <PlayIcon/>}
+								{button.label}
+							</button>
+						))}
+					</div>
+					{!props.canRun && <p className="dev-tools__note">Running an action requires developer:run-actions.</p>}
+				</div>
+				{props.runsPhase !== 'loading' && (
+					<ol className="dev-tools__steps">
+						{steps.map((stepKey, index) => {
+							const declared = actionByKey(props.actions, stepKey);
+							const recorded = props.run?.steps?.[index];
+							const stepStatus = recorded?.status ?? 'waiting';
+							return (
+								<li key={`${stepKey}-${index}`} className="dev-tools__step">
+									<div className="dev-tools__step-main">
+										<span className="dev-tools__step-name">{declared ? actionTitle(declared) : stepKey}</span>
+										<StepChip status={stepStatus} recorded={recorded} now={props.now}/>
+										<button
+											type="button"
+											className="dev-tools__icon-button"
+											aria-label={`Run only ${declared ? actionTitle(declared) : stepKey}`}
+											disabled={!props.canRun || props.busy || props.runsPhase !== 'ready'}
+											onClick={() => start([stepKey], () => props.onRunStep(stepKey))}
+										>
+											<PlayIcon/>
+										</button>
+									</div>
+									{stepFlowTags(stepKey, props.action.key, props.actions, props.runs).map(tag => (
+										<span key={tag} className="dev-tools__share">{tag}</span>
+									))}
+									{declared?.destructive && <span className="dev-tools__share">Removes data</span>}
+									{stepStatus === 'failed' && recorded?.error && <p className="dev-tools__step-error">{recorded.error}</p>}
+								</li>
+							);
+						})}
+					</ol>
+				)}
+			</section>
+			{confirm && (
+				<ConfirmRun
+					title={confirm.title}
+					environment={props.environment}
+					steps={confirm.keys.map(key => ({
+						name: actionTitle(actionByKey(props.actions, key) ?? {key, description: '', group: ''}),
+						destructive: actionByKey(props.actions, key)?.destructive === true,
+					}))}
+					onCancel={() => setConfirm(undefined)}
+					onConfirm={() => {
+						const run = confirm.onConfirm;
+						setConfirm(undefined);
+						run();
+					}}
+				/>
+			)}
+		</div>
+	);
+}
+
+function headerButtons(props: Props, failedIndex: number, ran: boolean): HeaderButton[] {
+	const steps = props.action.steps ?? [];
+	const disabled = !props.canRun || props.busy;
+	const status = props.run?.status;
+	if (status === 'stopping')
+		return [];
+
+	if (status === 'running') {
+		return [{
+			kind: 'stop',
+			label: 'Stop after this step',
+			disabled: !props.canRun,
+			primary: false,
+			keys: [],
+			run: () => {},
+		}, {
+			kind: 'all',
+			label: 'Run all',
+			disabled: true,
+			primary: true,
+			keys: steps,
+			run: props.onRunAll,
+		}];
+	}
+
+	if (status === 'failed' && failedIndex >= 0) {
+		const rest = steps.slice(failedIndex);
+		return [{
+			kind: 'retry',
+			label: `Retry step ${failedIndex + 1}`,
+			disabled,
+			primary: true,
+			keys: rest,
+			run: props.onRetry,
+		}, {
+			kind: 'all',
+			label: 'Run all from start',
+			disabled,
+			primary: false,
+			keys: steps,
+			run: props.onRunAll,
+		}];
+	}
+
+	if (ran && !props.armed) {
+		return [{
+			kind: 'arm',
+			label: 'Enable another run',
+			disabled: !props.canRun || props.busy,
+			primary: false,
+			keys: [],
+			run: () => {},
+		}, {
+			kind: 'all',
+			label: 'Already run',
+			disabled: true,
+			primary: true,
+			keys: steps,
+			run: props.onRunAll,
+		}];
+	}
+
+	return [{
+		kind: 'all',
+		label: 'Run all',
+		disabled,
+		primary: true,
+		keys: steps,
+		run: props.onRunAll,
+	}];
+}
+
+type HeaderButton = {
+	kind: 'all' | 'retry' | 'stop' | 'arm';
+	label: string;
+	disabled: boolean;
+	primary: boolean;
+	keys: string[];
+	run: () => void;
+};
+
+function StepChip(props: {status: DevToolsRunStep['status']; recorded?: DevToolsRunStep; now: number}) {
+	const timing = chipTiming(props.status, props.recorded, props.now);
+	return (
+		<span className={`dev-tools__chip dev-tools__chip--${props.status}`}>
+			<ChipIcon status={props.status}/>
+			{chipWord(props.status)}
+			{timing && <span className="dev-tools__chip-time">{timing}</span>}
+		</span>
+	);
+}
+
+function chipTiming(status: DevToolsRunStep['status'], recorded: DevToolsRunStep | undefined, now: number): string | undefined {
+	if (status === 'doing' && recorded?.startedAt !== undefined)
+		return formatElapsed(now - recorded.startedAt);
+
+	if ((status === 'done' || status === 'failed') && recorded?.startedAt !== undefined && recorded.finishedAt !== undefined)
+		return formatDuration(recorded.finishedAt - recorded.startedAt);
+
+	return undefined;
+}
+
+function ConfirmRun(props: {
+	title: string;
+	environment: string;
+	steps: {name: string; destructive: boolean}[];
+	onCancel: () => void;
+	onConfirm: () => void;
+}) {
+	const [typed, setTyped] = useState('');
+	const input = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		input.current?.focus();
+	}, []);
+	const ready = environmentMatches(props.environment, typed);
+	const count = props.steps.length;
+
+	return (
+		<div className="dialog-action-processor-confirmation-overlay" role="presentation" onClick={props.onCancel}>
+			<div
+				className="dev-tools__confirm-dialog"
+				role="dialog"
+				aria-labelledby="dev-tools-confirm-title"
+				onClick={event => event.stopPropagation()}
+			>
+				<h3 id="dev-tools-confirm-title" className="dev-tools__confirm-title">{props.title}</h3>
+				<p className="dev-tools__note">On {props.environment}. The server runs them in order and stops at the first failure. You can close this tab while it runs.</p>
+				<ul className="dev-tools__confirm-steps">
+					{props.steps.map(step => (
+						<li key={step.name}>
+							{step.name}
+							{step.destructive && <span className="dev-tools__chip dev-tools__chip--failed">Removes data</span>}
+						</li>
+					))}
+				</ul>
+				<label className="dev-tools__confirm-label" htmlFor="dev-tools-environment">
+					Type {props.environment} to confirm
+				</label>
+				<input
+					ref={input}
+					id="dev-tools-environment"
+					className="dev-tools__confirm-input"
+					value={typed}
+					autoComplete="off"
+					onChange={event => setTyped(event.target.value)}
+				/>
+				<div className="dev-tools__run-row">
+					<button type="button" className="dev-tools__enable" onClick={props.onCancel}>Cancel</button>
+					<button type="button" className="dev-tools__run" disabled={!ready} onClick={props.onConfirm}>
+						Run {count} {count === 1 ? 'step' : 'steps'}
+					</button>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function statusClass(status: DevToolsRun['status'] | undefined): string {
+	if (status === 'running' || status === 'stopping')
+		return 'dev-tools__flow-status dev-tools__flow-status--running';
+
+	if (status === 'failed')
+		return 'dev-tools__flow-status dev-tools__flow-status--failed';
+
+	if (status === 'done')
+		return 'dev-tools__flow-status dev-tools__flow-status--done';
+
+	return 'dev-tools__flow-status';
+}
+
+function clock(ms: number): string {
+	const date = new Date(ms);
+	const hours = String(date.getHours()).padStart(2, '0');
+	const minutes = String(date.getMinutes()).padStart(2, '0');
+	const seconds = String(date.getSeconds()).padStart(2, '0');
+	return `${hours}:${minutes}:${seconds}`;
+}
+
+function PlayIcon() {
+	return (
+		<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+			<path d="M7 5v14l12-7z"/>
+		</svg>
+	);
+}
+
+function ChipIcon(props: {status: DevToolsRunStep['status']}) {
+	if (props.status === 'done') {
+		return (
+			<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
+				<path d="M5 12l5 5L20 7"/>
+			</svg>
+		);
+	}
+	if (props.status === 'failed') {
+		return (
+			<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
+				<path d="M6 6l12 12M18 6L6 18"/>
+			</svg>
+		);
+	}
+	if (props.status === 'doing') {
+		return (
+			<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+				<circle cx="12" cy="12" r="5"/>
+			</svg>
+		);
+	}
+	return (
+		<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+			<circle cx="12" cy="12" r="7"/>
+		</svg>
+	);
+}

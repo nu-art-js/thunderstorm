@@ -5,7 +5,7 @@
  */
 
 import {Module} from '@nu-art/ts-common';
-import {ApiDef_ActionProcessing, Request_ActionToProcess, ActionMetaData} from '@nu-art/action-processor-shared';
+import {ApiDef_ActionProcessing, Request_ActionToProcess, Request_ActionToStop, ActionMetaData} from '@nu-art/action-processor-shared';
 import {HttpClient} from '@nu-art/http-client';
 
 type ExecuteSync = { executeSync(): Promise<void> };
@@ -16,6 +16,7 @@ class ModuleFE_ActionProcessor_Class
 
 	readonly vv1: {
 		execute: (payload: Request_ActionToProcess) => ExecuteSync;
+		stop: (payload: Request_ActionToStop) => ExecuteSync;
 		list: (params?: Record<string, string | number | boolean | undefined>) => ListSync;
 	};
 
@@ -31,6 +32,14 @@ class ModuleFE_ActionProcessor_Class
 					if (!client)
 						throw new Error('ModuleFE_ActionProcessor: HttpClient.default must be set or pass httpClient to constructor');
 					return client.createRequest(ApiDef_ActionProcessing.vv1.execute).setBodyAsJson(payload).execute();
+				},
+			}),
+			stop: (payload: Request_ActionToStop) => ({
+				executeSync: () => {
+					const client = this.httpClient ?? HttpClient.default;
+					if (!client)
+						throw new Error('ModuleFE_ActionProcessor: HttpClient.default must be set or pass httpClient to constructor');
+					return client.createRequest(ApiDef_ActionProcessing.vv1.stop).setBodyAsJson(payload).execute();
 				},
 			}),
 			list: (params?: Record<string, string | number | boolean | undefined>) => ({

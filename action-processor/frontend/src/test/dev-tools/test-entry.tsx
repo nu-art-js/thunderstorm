@@ -4,6 +4,7 @@ import '../../../../../widgets/src/main/theme.scss';
 import '../../../../../../styles/theme-light/src/main/theme.scss';
 import '../../../../../../styles/theme-dark/src/main/theme.scss';
 import {ModuleFE_ActionProcessor} from '../../main/ModuleFE_ActionProcessor.js';
+import {ModuleFE_ActionRun} from '../../main/_entity/action-run/ModuleFE_ActionRun.js';
 import {ATS_ActionProcessor} from '../../main/ATS_ActionProcessor/index.js';
 
 document.documentElement.dataset.theme = 'light';
@@ -45,6 +46,12 @@ ModuleFE_ActionProcessor.vv1.list = () => ({
 ModuleFE_ActionProcessor.vv1.execute = () => ({
 	executeSync: async () => undefined,
 });
+
+ModuleFE_ActionProcessor.vv1.stop = () => ({
+	executeSync: async () => undefined,
+});
+
+ModuleFE_ActionRun.query = async () => [];
 
 const root = createRoot(document.getElementById('test-root')!);
 root.render(<ATS_ActionProcessor canRun={true}/>);

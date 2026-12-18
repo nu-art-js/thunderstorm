@@ -12,7 +12,10 @@ export type ActionDeclaration = {
 	label?: string;
 	visible?: ResolvableContent<boolean>;
 	key: string;
-	processor: ActionProcessor;
+	/** A leaf runs this. A flow lists `steps` instead. An action has one of the two. */
+	processor?: ActionProcessor;
+	/** Registered action keys, in run order. The server walks them. The same key may appear in more than one flow. */
+	steps?: string[];
 	description: string;
 	group: string;
 	destructive?: boolean;

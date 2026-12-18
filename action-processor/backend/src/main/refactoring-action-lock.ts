@@ -21,7 +21,7 @@ export function refactoringActionLockKey(actionKey: string): string {
  * One run of this action at a time, on this instance or another.
  * A process with no Realtime Database URL runs the action with no lock. Tests are that process.
  */
-export async function withRefactoringActionLock<T>(actionKey: string, action: () => Promise<T>): Promise<T> {
+export async function withRefactoringActionLock<T>(actionKey: string, action: () => Promise<T>, busyMessage = 'This action is already in progress'): Promise<T> {
 	const databaseURL = ModuleBE_Firebase.createAdminSession().app.options.databaseURL;
 	if (!databaseURL)
 		return action();
@@ -30,6 +30,6 @@ export async function withRefactoringActionLock<T>(actionKey: string, action: ()
 		refactoringActionLockKey(actionKey),
 		RefactoringActionLockTimeoutMs,
 		action,
-		HttpCodes._4XX.LOCKED('This action is already in progress'),
+		HttpCodes._4XX.LOCKED(busyMessage),
 	);
 }

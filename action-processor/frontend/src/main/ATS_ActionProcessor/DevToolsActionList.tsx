@@ -4,7 +4,7 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-import {actionTitle, alreadyRan, type DevToolsGroup} from './dev-tools-model.js';
+import {actionTitle, alreadyRan, type DevToolsAction, type DevToolsGroup} from './dev-tools-model.js';
 
 type Props = {
 	total: number;
@@ -17,6 +17,7 @@ type Props = {
 	onDestructiveOnly: (value: boolean) => void;
 	onHideRan: (value: boolean) => void;
 	onSelect: (key: string) => void;
+	statusFor?: (action: DevToolsAction) => string | undefined;
 };
 
 export function DevToolsActionList(props: Props) {
@@ -72,6 +73,7 @@ export function DevToolsActionList(props: Props) {
 							const title = actionTitle(action);
 							const selected = action.key === props.selectedKey;
 							const ran = alreadyRan(action);
+							const status = props.statusFor?.(action);
 							const className = [
 								'dev-tools__action',
 								selected ? 'dev-tools__action--selected' : '',
@@ -86,7 +88,8 @@ export function DevToolsActionList(props: Props) {
 									onClick={() => props.onSelect(action.key)}
 								>
 									<span className="dev-tools__action-name">{title}</span>
-									{action.once && !ran && <span className="dev-tools__once">One-off</span>}
+									{status && <span className="dev-tools__action-status">{status}</span>}
+									{action.once && !ran && !status && <span className="dev-tools__once">One-off</span>}
 									{ran && <span className="dev-tools__ran">Ran</span>}
 									{action.destructive && <WarningIcon/>}
 								</button>

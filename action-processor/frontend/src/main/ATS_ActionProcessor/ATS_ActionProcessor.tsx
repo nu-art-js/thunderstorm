@@ -4,11 +4,13 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-import {useEffect, useState} from 'react';
-import type {ActionMetaData} from '@nu-art/action-processor-shared';
+import {useEffect, useRef, useState} from 'react';
+import type {ActionMetaData, DB_ActionRun} from '@nu-art/action-processor-shared';
 import {ModuleFE_ActionProcessor} from '../ModuleFE_ActionProcessor.js';
+import {ModuleFE_ActionRun} from '../_entity/action-run/ModuleFE_ActionRun.js';
 import {DevToolsActionDetail, type DevToolsLogLine} from './DevToolsActionDetail.js';
 import {DevToolsActionList} from './DevToolsActionList.js';
+import {DevToolsFlowDetail} from './DevToolsFlowDetail.js';
 import {
 	actionTitle,
 	alreadyRan,
@@ -16,14 +18,19 @@ import {
 	clearStoredSelection,
 	errorText,
 	filterDevToolsActions,
+	flowListStatus,
+	flowStepNumber,
 	formatClock,
 	formatDuration,
 	groupDevToolsActions,
+	newestRun,
 	readStoredSelection,
 	resolveSelectedAction,
 	runEnabled,
+	runInProgress,
 	writeStoredSelection,
 	type DevToolsAction,
+	type DevToolsRun,
 } from './dev-tools-model.js';
 import './ATS_ActionProcessor.scss';
 
@@ -38,6 +45,7 @@ function readActions(rows: ActionMetaData[]): DevToolsAction[] {
 			destructive: extra.destructive === true,
 			once: extra.once === true ? true : undefined,
 			completedAt: typeof extra.completedAt === 'number' ? extra.completedAt : undefined,
+			steps: Array.isArray(extra.steps) ? extra.steps.filter(step => typeof step === 'string') : undefined,
 		};
 	});
 }
@@ -56,6 +64,12 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 	const [runningKey, setRunningKey] = useState<string | undefined>();
 	const [lastRuns, setLastRuns] = useState<Record<string, string>>({});
 	const [log, setLog] = useState<DevToolsLogLine[]>([]);
+	const [runs, setRuns] = useState<DB_ActionRun[]>([]);
+	const [runsPhase, setRunsPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+	const [lostAt, setLostAt] = useState<number | undefined>();
+	const [now, setNow] = useState(() => Date.now());
+	const lastRead = useRef<number | undefined>(undefined);
+	const watchRuns = useRef(false);
 
 	useEffect(() => {
 		let live = true;
@@ -83,13 +97,81 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 		};
 	}, []);
 
-	const visible = filterDevToolsActions(actions, query, destructiveOnly, hideRan);
+	const loadRuns = () => {
+		ModuleFE_ActionRun.query({where: {}})
+			.then(rows => {
+				if (!Array.isArray(rows))
+					throw new Error('The run list response was not a list.');
+
+				setRuns(rows);
+				setRunsPhase('ready');
+				setLostAt(undefined);
+				lastRead.current = Date.now();
+				watchRuns.current = runInProgress(rows);
+			})
+			.catch(() => {
+				if (lastRead.current !== undefined) {
+					setLostAt(lastRead.current);
+					return;
+				}
+
+				setRunsPhase('error');
+			});
+	};
+
+	useEffect(() => {
+		loadRuns();
+		const timer = window.setInterval(() => {
+			if (watchRuns.current)
+				loadRuns();
+		}, 1000);
+		const clock = window.setInterval(() => {
+			if (watchRuns.current)
+				setNow(Date.now());
+		}, 1000);
+		return () => {
+			window.clearInterval(timer);
+			window.clearInterval(clock);
+		};
+	}, []);
+
+	const listed = actions.filter(action => {
+		if (action.steps?.length)
+			return true;
+
+		return !actions.some(other => other.steps?.includes(action.key));
+	});
+	const visible = filterDevToolsActions(listed, query, destructiveOnly, hideRan);
 	const groups = groupDevToolsActions(visible);
-	const selected = resolveSelectedAction(actions, visible, selectedKey);
-	const running = selected !== undefined && runningKey === selected.key;
+	const selected = resolveSelectedAction(listed, visible, selectedKey);
+	const busy = runInProgress(runs);
+	const running = selected !== undefined && (runningKey === selected.key || busy);
 	const armed = selected !== undefined && armedKey === selected.key;
 	const runIsEnabled = runEnabled({canRun, running, action: selected, confirm, armed});
 	const environment = typeof window === 'undefined' ? '' : window.location.host;
+	const selectedRun = selected ? newestRun(runs, selected.key) as DevToolsRun | undefined : undefined;
+	const otherRun = runs.find(run => (run.status === 'running' || run.status === 'stopping') && run.actionKey !== selected?.key);
+	const otherAction = otherRun ? actions.find(action => action.key === otherRun.actionKey) : undefined;
+	const otherProgress = flowStepNumber(otherRun as DevToolsRun | undefined);
+	const strip = otherAction && otherProgress
+		? `${actionTitle(otherAction)} is ${otherRun?.status === 'stopping' ? 'stopping' : 'running'} · step ${otherProgress.current} of ${otherProgress.total}`
+		: undefined;
+
+	const runKey = (key: string, body: {again?: boolean; retry?: boolean}) => {
+		void ModuleFE_ActionProcessor.vv1.execute({key, ...body}).executeSync()
+			.then(() => loadRuns())
+			.catch((error: unknown) => {
+				const clock = formatClock(new Date());
+				setLog(prev => [{
+					time: clock,
+					ok: false,
+					name: key,
+					detail: errorText(error, 'The action failed.'),
+					took: '',
+				}, ...prev]);
+				loadRuns();
+			});
+	};
 
 	useEffect(() => {
 		setConfirm('');
@@ -159,18 +241,43 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 			{phase === 'error' && <p className="dev-tools__empty" role="alert">{loadError}</p>}
 			{phase === 'ready' && (
 				<div className="dev-tools__body">
+					{strip && <p className="dev-tools__strip" role="status">{strip}</p>}
 					<DevToolsActionList
-						total={actions.length}
+						total={listed.length}
 						query={query}
 						destructiveOnly={destructiveOnly}
 						hideRan={hideRan}
 						groups={groups}
 						selectedKey={selected?.key}
+						statusFor={action => flowListStatus(action, newestRun(runs, action.key) as DevToolsRun | undefined)}
 						onQuery={setQuery}
 						onDestructiveOnly={setDestructiveOnly}
 						onHideRan={setHideRan}
 						onSelect={onSelect}
 					/>
+					{selected?.steps ? (
+						<DevToolsFlowDetail
+							action={selected}
+							actions={actions}
+							run={selectedRun}
+							runs={runs as DevToolsRun[]}
+							environment={environment}
+							canRun={canRun}
+							busy={busy}
+							runsPhase={runsPhase}
+							lostAt={lostAt}
+							armed={armed}
+							now={now}
+							onRunAll={() => runKey(selected.key, alreadyRan(selected) ? {again: true} : {})}
+							onRetry={() => runKey(selected.key, {retry: true})}
+							onStop={() => {
+								void ModuleFE_ActionProcessor.vv1.stop({key: selected.key}).executeSync().then(() => loadRuns()).catch(() => loadRuns());
+							}}
+							onRunStep={stepKey => runKey(stepKey, {})}
+							onArm={() => setArmedKey(selected.key)}
+							onReload={loadRuns}
+						/>
+					) : (
 					<DevToolsActionDetail
 						action={selected}
 						environment={environment}
@@ -181,7 +288,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 						confirm={confirm}
 						runIsEnabled={runIsEnabled}
 						log={log}
-						emptyLabel={actions.length === 0 ? 'The catalog is empty.' : 'No actions match this search.'}
+						emptyLabel={listed.length === 0 ? 'The catalog is empty.' : 'No actions match this search.'}
 						onConfirm={setConfirm}
 						onArm={() => {
 							if (selected)
@@ -190,6 +297,7 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 						onRun={onRun}
 						onClearLog={() => setLog([])}
 					/>
+					)}
 				</div>
 			)}
 		</div>
