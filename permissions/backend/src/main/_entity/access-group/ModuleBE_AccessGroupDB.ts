@@ -10,7 +10,7 @@ import {ModuleBE_PermissionScopeDB} from '../permission-scope/ModuleBE_Permissio
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../../consts.js';
 import {MemKey_DocumentAccessBypass} from '../../document-access-enforcement.js';
 import {assertAccessGroupWriteAllowed} from '../../access-group-update-gate.js';
-import {accessGroupCreateAccess, creatorPersonalGroupId, permissionsAdminGroupId} from '../../access-group-stamp.js';
+import {accessGroupAssignerIds, accessGroupCreateAccess, creatorPersonalGroupId} from '../../access-group-stamp.js';
 
 // Same id as ServiceAccountId_Bootstrap. Kept local to avoid a cycle with ModuleBE_Permissions.
 const ServiceAccountId_BootstrapLocal = 'bootstrap-admin';
@@ -60,7 +60,7 @@ export class ModuleBE_AccessGroupDB_Class
 	/** Keep a group when it is missing or a required member is absent. */
 	dirtyCustomGroups(groups: CapabilityEnsureDesired[], existing: readonly DB_AccessGroup[]): CapabilityEnsureDesired[] {
 		const byId = new Map<string, DB_AccessGroup>(existing.map(group => [group._id, group]));
-		return groups.filter(group => capabilityEnsureIsDirty(byId.get(group._id), group, permissionsAdminGroupId));
+		return groups.filter(group => capabilityEnsureIsDirty(byId.get(group._id), group, accessGroupAssignerIds));
 	}
 
 	/**
@@ -97,8 +97,8 @@ export class ModuleBE_AccessGroupDB_Class
 		const now = currentTimeMillis();
 		const version = collection.getVersion();
 		// A missing row gets the system create stamp. An existing row keeps its holders and gains Permissions Admin
-		// on readers and writers, so an admin can load the group and change its members.
-		// Example: readers [creator] become [creator, permissions-admin].
+		// and the assign-scope group on readers and writers, so either can load the group and change its members.
+		// Example: readers [creator] become [creator, permissions-admin, access-group:assign-scope].
 		const creatorGroupId = creatorPersonalGroupId();
 		const createdAccess = (groupId: string) => accessGroupCreateAccess(groupId, creatorGroupId);
 		await this.patch!.all(groups.map(group => ({
@@ -123,13 +123,13 @@ export class ModuleBE_AccessGroupDB_Class
 						readers: {
 							$setUnion: [
 								{$ifNull: ['$__access.readers', createdAccess(group._id).readers]},
-								[permissionsAdminGroupId],
+								[...accessGroupAssignerIds],
 							],
 						},
 						writers: {
 							$setUnion: [
 								{$ifNull: ['$__access.writers', createdAccess(group._id).writers]},
-								[permissionsAdminGroupId],
+								[...accessGroupAssignerIds],
 							],
 						},
 						deleters: {$ifNull: ['$__access.deleters', createdAccess(group._id).deleters]},

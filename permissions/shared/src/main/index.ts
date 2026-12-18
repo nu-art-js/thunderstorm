@@ -26,6 +26,7 @@ export * from './_entity/user-permissions/api-def.js';
 export * from './session-data.js';
 export * from './permissions-scopes.js';
 export * from './group-definition.js';
+export * from './scope-groups.js';
 export * from './_entity/access-group/types.js';
 export * from './_entity/access-group/db-def.js';
 export * from './document-access.js';

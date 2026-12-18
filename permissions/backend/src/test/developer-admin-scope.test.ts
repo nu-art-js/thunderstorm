@@ -7,7 +7,7 @@
 import {expect} from 'chai';
 import {hashToUniqueId} from '@nu-art/db-api-shared';
 import {MemStorage} from '@nu-art/ts-common/mem-storage';
-import {definePermissionScope, PermissionScope_Collection, PermissionScope_Developer, permissionScopeId} from '@nu-art/permissions-shared';
+import {adminScopeAccessGroups, AssignScopeGroupId, definePermissionScope, getRegisteredGroupDefinitions, PermissionScope_Collection, PermissionScope_Developer, permissionScopeId} from '@nu-art/permissions-shared';
 import {ModuleBE_PermissionsAssert} from '../main/modules/ModuleBE_PermissionsAssert.js';
 import {MemKey_UserScopePermissions} from '../main/consts.js';
 import {
@@ -60,6 +60,24 @@ describe('developer admin scope', () => {
 		expect(entries).to.include(permissionScopeId('access-group', 'create'));
 		expect(entries).to.include(permissionScopeId('access-group', 'assign-scope'));
 		expect(entries).to.include(permissionScopeId('service-account', 'run'));
+	});
+
+	it('registers one group per Permissions Admin scope, with Permissions Admin as a member', () => {
+		const keys = adminScopeAccessGroups.map(group => group.key);
+		expect(keys).to.deep.equal([
+			'permissions-ui:view',
+			'access-group:create',
+			'access-group:assign-scope',
+			'service-account:run',
+			'developer:run-actions',
+			'collection:upgrade',
+		]);
+		for (const group of adminScopeAccessGroups) {
+			expect(group.memberKeys).to.deep.equal(['permissions-admin']);
+			expect(group.scopes).to.have.length(1);
+			expect(getRegisteredGroupDefinitions().some(registered => registered.key === group.key)).to.equal(true);
+		}
+		expect(AssignScopeGroupId).to.equal(hashToUniqueId('group/access-group:assign-scope'));
 	});
 
 	it('puts collection:upgrade on Permissions Admin', () => {

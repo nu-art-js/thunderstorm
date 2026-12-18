@@ -2,7 +2,7 @@ import type {DB_Prototype} from '@nu-art/db-api-shared';
 import {hashToUniqueId} from '@nu-art/db-api-shared';
 import type {ModuleBE_BaseDB, PreWriteInterceptor, QueryInterceptor, PreDeleteInterceptor} from '@nu-art/db-api-backend';
 import type {DatabaseDef_AccessGroup, DocumentAccessFields, DocumentAccessInner, ScopedAccessIds} from '@nu-art/permissions-shared';
-import {AccessGroup_DbKey, AccessScope_Self, AllDocumentAccessKeys} from '@nu-art/permissions-shared';
+import {AccessGroup_DbKey, AccessScope_Self, AllDocumentAccessKeys, AssignScopeGroupId} from '@nu-art/permissions-shared';
 import {filterDuplicates, tsValidateResult, tsValidator_arrayOfUniqueIds, UniqueId} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {MemKey} from '@nu-art/ts-common/mem-storage/MemStorage';
@@ -79,13 +79,15 @@ const readBucketGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('grou
 const bootstrapServiceAccountGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('bootstrap-admin');
 
 /**
- * Permissions Admin can load an ordinary access group and change its members.
- * Example: readers [creator] and writers [creator] become readers [creator, admin] and writers [creator, admin].
+ * Permissions Admin and the assign-scope group can load an ordinary access group and change its members.
+ * Example: readers [creator] become [creator, admin, assign-scope]. Writers gain the same two groups.
  */
 function withAdminAssigner(access: DocumentAccessInner): DocumentAccessInner {
+	const assigners = [permissionsAdminGroupId, AssignScopeGroupId];
 	return {
-		...withAdminReader(access),
-		writers: filterDuplicates([...(access.writers ?? []), permissionsAdminGroupId]),
+		...access,
+		readers: filterDuplicates([...(access.readers ?? []), ...assigners]),
+		writers: filterDuplicates([...(access.writers ?? []), ...assigners]),
 	};
 }
 
