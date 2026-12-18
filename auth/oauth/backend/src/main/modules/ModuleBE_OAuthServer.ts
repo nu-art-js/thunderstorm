@@ -6,7 +6,7 @@
 
 import {BadImplementationException, Module, MUSTNeverHappenException} from '@nu-art/ts-common';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
-import {ApiHandler, MemKey_HttpRawResponse, MemKey_HttpRequest, MemKey_HttpResponse} from '@nu-art/http-server';
+import {ApiHandler, HttpServer, MemKey_HttpRawResponse, MemKey_HttpRequest, MemKey_HttpResponse} from '@nu-art/http-server';
 import * as jose from 'jose';
 import {randomUUID, createHash} from 'node:crypto';
 import type {OAuthServerMetadata, OAuthTokenClaims, OAuthClientRegistrationResponse, OAuthContextBinder, OAuthResourceMatcher} from '@nu-art/oauth-shared';
@@ -39,7 +39,7 @@ const DefaultConfig: Config = {
 	signingAlgorithm: 'RS256',
 };
 
-/** Public origin the client used. Host wins over RTDB issuer/baseUrl so sandbox cannot advertise stable. */
+/** API origin the client used. Host wins over the configured API origin so a sandbox cannot advertise stable. */
 const resolveOAuthPublicOrigin = (fallback: string): string => {
 	try {
 		const req = MemKey_HttpRequest.get();
@@ -104,10 +104,17 @@ export class ModuleBE_OAuthServer_Class
 		return this;
 	}
 
+	/** Shared API origin when set, otherwise this module's own value. */
+	private configuredApiOrigin(own: string): string {
+		return HttpServer.getDefault().getApiOrigin() || own;
+	}
+
 	protected init(): void {
-		this.logInfo(`OAuth server initializing — issuer: '${this.config.issuer}', baseUrl: '${this.config.baseUrl}'`);
+		const issuer = this.configuredApiOrigin(this.config.issuer);
+		const baseUrl = this.configuredApiOrigin(this.config.baseUrl);
+		this.logInfo(`OAuth server initializing — issuer: '${issuer}', baseUrl: '${baseUrl}'`);
 		this.logInfo(`OAuth server: userResolver=${!!this.userResolver}, contextBinders=${this.contextBinders.length}`);
-		if (!this.config.issuer || !this.config.baseUrl)
+		if (!issuer || !baseUrl)
 			this.logWarningBold('OAuth server issuer and baseUrl must be configured. Using empty defaults.');
 
 		this.keysReady = this.loadOrCreateSigningKey();
@@ -185,7 +192,7 @@ export class ModuleBE_OAuthServer_Class
 
 	@ApiHandler(ApiDef_OAuth.getServerMetadata)
 	async handleServerMetadata(_params: API_OAuth['getServerMetadata']['Params']): Promise<API_OAuth['getServerMetadata']['Response']> {
-		const baseUrl = resolveOAuthPublicOrigin(this.config.baseUrl);
+		const baseUrl = resolveOAuthPublicOrigin(this.configuredApiOrigin(this.config.baseUrl));
 		const metadata: OAuthServerMetadata = {
 			issuer: baseUrl,
 			authorization_endpoint: `${baseUrl}/oauth/authorize`,
@@ -308,8 +315,20 @@ export class ModuleBE_OAuthServer_Class
 		const accountId = MemKey_AccountId.get();
 		this.logInfo(`  grant resource=${grant.resource ?? 'none'} binder=${binder.constructor.name} accountId=${accountId}`);
 		const context = await binder.loadConsentContext(accountId, grant.resource);
-		this.logInfo(`  consent context loaded: kind=${(context as {kind?: string}).kind ?? 'unknown'}`);
-		return context;
+		// Same client-row read as complete-authorization: the row is written before a reader list exists.
+		const oauthClient = (await ModuleBE_OAuthClientDB.query.unManipulatedQuery({where: {clientId: grant.clientId}, limit: 1}))[0];
+		let returnHost: string | undefined;
+		try {
+			returnHost = new URL(grant.redirectUri).host;
+		} catch (err: unknown) {
+			this.logWarning(`consent return host: ${grant.redirectUri}`, err as Error);
+		}
+		this.logInfo(`  consent context loaded: kind=${(context as {kind?: string}).kind ?? 'unknown'} client=${oauthClient?.name ?? 'none'}`);
+		return {
+			...context,
+			...(oauthClient?.name ? {clientName: oauthClient.name} : {}),
+			...(returnHost ? {returnHost} : {}),
+		};
 	}
 
 	@ApiHandler(ApiDef_OAuth.completeAuthorization)
@@ -644,8 +663,8 @@ export class ModuleBE_OAuthServer_Class
 		} satisfies Partial<OAuthTokenClaims>)
 			.setProtectedHeader({alg: this.config.signingAlgorithm, kid: this.kid})
 			.setSubject(userId)
-			.setIssuer(resolveOAuthPublicOrigin(this.config.issuer))
-			.setAudience(resolveOAuthPublicOrigin(this.config.baseUrl))
+			.setIssuer(resolveOAuthPublicOrigin(this.configuredApiOrigin(this.config.issuer)))
+			.setAudience(resolveOAuthPublicOrigin(this.configuredApiOrigin(this.config.baseUrl)))
 			.setIssuedAt(now)
 			.setExpirationTime(exp)
 			.setJti(jti)
@@ -759,8 +778,8 @@ export class ModuleBE_OAuthServer_Class
 		return {
 			verifyAccessToken: async (token: string) => {
 				const {payload} = await jose.jwtVerify(token, self.publicKey, {
-					issuer: resolveOAuthPublicOrigin(self.config.issuer),
-					audience: resolveOAuthPublicOrigin(self.config.baseUrl),
+					issuer: resolveOAuthPublicOrigin(self.configuredApiOrigin(self.config.issuer)),
+					audience: resolveOAuthPublicOrigin(self.configuredApiOrigin(self.config.baseUrl)),
 				});
 
 				const tokenHash = createHash('sha256').update(token).digest('hex');

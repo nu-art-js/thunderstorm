@@ -51,6 +51,13 @@ describe('capabilityEnsureIsDirty', () => {
 	it('leaves a group that lists the required entry and not the excluded one', () => {
 		expect(capabilityEnsureIsDirty({members: ['sa'], scopeEntries: ['x', 'create']}, {...desired, scopeEntries: ['create'], excludeScopeEntries: ['old']})).to.equal(false);
 	});
+
+	it('writes a group Permissions Admin cannot read or write', () => {
+		const held = {members: ['sa'], __access: {readers: ['admin', 'group'], writers: ['admin']}};
+		expect(capabilityEnsureIsDirty({members: ['sa'], __access: {readers: ['group'], writers: ['group']}}, desired, 'admin')).to.equal(true);
+		expect(capabilityEnsureIsDirty({members: ['sa'], __access: {readers: ['admin'], writers: ['group']}}, desired, 'admin')).to.equal(true);
+		expect(capabilityEnsureIsDirty(held, desired, 'admin')).to.equal(false);
+	});
 });
 
 describe('applyCapabilityEnsure', () => {

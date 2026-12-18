@@ -4,17 +4,20 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-import {actionTitle, type DevToolsGroup} from './dev-tools-model.js';
+import {actionTitle, alreadyRan, type DevToolsAction, type DevToolsGroup} from './dev-tools-model.js';
 
 type Props = {
 	total: number;
 	query: string;
 	destructiveOnly: boolean;
+	hideRan: boolean;
 	groups: DevToolsGroup[];
 	selectedKey?: string;
 	onQuery: (value: string) => void;
 	onDestructiveOnly: (value: boolean) => void;
+	onHideRan: (value: boolean) => void;
 	onSelect: (key: string) => void;
+	statusFor?: (action: DevToolsAction) => string | undefined;
 };
 
 export function DevToolsActionList(props: Props) {
@@ -29,22 +32,27 @@ export function DevToolsActionList(props: Props) {
 						className="dev-tools__search-input"
 						type="search"
 						value={props.query}
-						placeholder={`Search ${props.total} actions`}
-						aria-label="Search actions"
+						placeholder="Search flows and steps"
+						aria-label="Search flows and steps"
 						onChange={event => props.onQuery(event.target.value)}
 					/>
 				</label>
-				<div className="dev-tools__switch-row">
-					<span id="dev-tools-destructive-only">Destructive only</span>
+				<div className="dev-tools__filters">
 					<button
 						type="button"
-						role="switch"
-						className={props.destructiveOnly ? 'dev-tools__switch dev-tools__switch--on' : 'dev-tools__switch'}
-						aria-checked={props.destructiveOnly}
-						aria-labelledby="dev-tools-destructive-only"
+						className={props.destructiveOnly ? 'dev-tools__filter dev-tools__filter--on' : 'dev-tools__filter'}
+						aria-pressed={props.destructiveOnly}
 						onClick={() => props.onDestructiveOnly(!props.destructiveOnly)}
 					>
-						<span className="dev-tools__switch-knob"/>
+						Removes data
+					</button>
+					<button
+						type="button"
+						className={props.hideRan ? 'dev-tools__filter dev-tools__filter--on' : 'dev-tools__filter'}
+						aria-pressed={props.hideRan}
+						onClick={() => props.onHideRan(!props.hideRan)}
+					>
+						Hide finished
 					</button>
 				</div>
 			</div>
@@ -56,15 +64,27 @@ export function DevToolsActionList(props: Props) {
 						{group.items.map(action => {
 							const title = actionTitle(action);
 							const selected = action.key === props.selectedKey;
+							const ran = alreadyRan(action);
+							const status = props.statusFor?.(action);
+							const className = [
+								'dev-tools__action',
+								selected ? 'dev-tools__action--selected' : '',
+								ran ? 'dev-tools__action--ran' : '',
+							].filter(Boolean).join(' ');
 							return (
 								<button
 									key={action.key}
 									type="button"
-									className={selected ? 'dev-tools__action dev-tools__action--selected' : 'dev-tools__action'}
+									className={className}
 									aria-current={selected ? 'true' : undefined}
 									onClick={() => props.onSelect(action.key)}
 								>
-									<span className="dev-tools__action-name">{title}</span>
+									<StatusMark status={status}/>
+									<span className="dev-tools__action-copy">
+										<span className="dev-tools__action-name">{title}</span>
+										{status && <span className="dev-tools__action-status">{status}</span>}
+									</span>
+									{action.once && !ran && !status && <span className="dev-tools__once">One-off</span>}
 									{action.destructive && <WarningIcon/>}
 								</button>
 							);
@@ -74,6 +94,23 @@ export function DevToolsActionList(props: Props) {
 			</div>
 		</section>
 	);
+}
+
+function StatusMark(props: {status?: string}) {
+	const status = props.status;
+	if (!status)
+		return null;
+
+	if (status.startsWith('Failed'))
+		return <span className="dev-tools__mark dev-tools__mark--failed" aria-hidden="true">×</span>;
+
+	if (status.startsWith('Done'))
+		return <span className="dev-tools__mark dev-tools__mark--done" aria-hidden="true">✓</span>;
+
+	if (status.startsWith('Running') || status.startsWith('Stopping'))
+		return <span className="dev-tools__mark dev-tools__mark--running" aria-hidden="true"/>;
+
+	return <span className="dev-tools__mark dev-tools__mark--idle" aria-hidden="true"/>;
 }
 
 function SearchIcon() {

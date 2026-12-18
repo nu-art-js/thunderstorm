@@ -8,15 +8,24 @@ import {expect} from 'chai';
 import {runSingleTestCase, TestModel} from '@nu-art/testalot';
 import {
 	actionTitle,
+	alreadyRan,
 	clearStoredSelection,
 	confirmReady,
 	DevToolsSelectedActionKey,
 	errorText,
 	filterDevToolsActions,
+	environmentMatches,
+	displayedRun,
+	flowDetailStatus,
+	flowListStatus,
 	formatDuration,
+	formatElapsed,
 	groupDevToolsActions,
 	lastRunLabel,
 	readStoredSelection,
+	runInProgress,
+	stepRunRequest,
+	recordedRunLabel,
 	resolveSelectedAction,
 	runEnabled,
 	writeStoredSelection,
@@ -70,6 +79,18 @@ const test = async (input: Input): Promise<Result> => {
 		expect(visible.map(action => action.key)).to.deep.equal(['setup-project']);
 	}
 
+	if (input.name === 'a recorded one-shot stays visible until hide ran, and run waits for enable') {
+		const ran: DevToolsAction = {...setup, once: true, completedAt: 1_700_000_000_000};
+		expect(alreadyRan(ran)).to.equal(true);
+		expect(alreadyRan(setup)).to.equal(false);
+		expect(filterDevToolsActions([ran, read], '', false).map(action => action.key)).to.deep.equal(['setup-project', 'read-diagnostics']);
+		expect(filterDevToolsActions([ran, read], '', false, true).map(action => action.key)).to.deep.equal(['read-diagnostics']);
+		expect(runEnabled({canRun: true, running: false, action: ran, confirm: 'Setup project'})).to.equal(false);
+		expect(runEnabled({canRun: true, running: false, action: ran, confirm: 'Setup project', armed: true})).to.equal(true);
+		expect(recordedRunLabel(undefined)).to.equal('Not run on this environment');
+		expect(recordedRunLabel(1_700_000_000_000)).to.equal('Ran 2023-11-14 22:13 UTC');
+	}
+
 	if (input.name === 'groups keep arrival order and counts') {
 		const groups = groupDevToolsActions([setup, read, restamp]);
 		expect(groups.map(group => [group.name, group.items.length])).to.deep.equal([
@@ -87,6 +108,51 @@ const test = async (input: Input): Promise<Result> => {
 		expect(runEnabled({canRun: false, running: false, action: setup, confirm: 'Setup project'})).to.equal(false);
 		expect(runEnabled({canRun: true, running: true, action: read, confirm: ''})).to.equal(false);
 		expect(runEnabled({canRun: true, running: false, action: undefined, confirm: ''})).to.equal(false);
+	}
+
+	if (input.name === 'a flow status follows the newest run') {
+		const flow: DevToolsAction = {...setup, key: 'prepare', label: 'Prepare a project', steps: ['a', 'b', 'c']};
+		expect(flowListStatus(flow, undefined)).to.equal('Not run here');
+		expect(flowDetailStatus(flow, undefined)).to.equal('Not run on this environment');
+		const running = {
+			actionKey: 'prepare',
+			status: 'running' as const,
+			startedAt: 1,
+			steps: [
+				{actionKey: 'a', status: 'done' as const, startedAt: 1, finishedAt: 2},
+				{actionKey: 'b', status: 'doing' as const, startedAt: 2},
+				{actionKey: 'c', status: 'waiting' as const},
+			],
+		};
+		expect(flowListStatus(flow, running)).to.equal('Running · step 2 of 3');
+		expect(flowDetailStatus(flow, running)).to.equal('Running · step 2 of 3');
+		const failedAt = Date.UTC(2026, 11, 17, 15, 4);
+		const failed = {
+			actionKey: 'prepare',
+			status: 'failed' as const,
+			startedAt: 1,
+			finishedAt: failedAt,
+			steps: [
+				{actionKey: 'a', status: 'done' as const},
+				{actionKey: 'b', status: 'done' as const},
+				{actionKey: 'c', status: 'failed' as const, error: 'Lock timeout'},
+			],
+		};
+		expect(flowListStatus(flow, failed)).to.equal('Failed at step 3');
+		expect(flowDetailStatus(flow, failed)).to.equal('Stopped · step 3 failed at 15:04');
+		expect(formatElapsed(14_000)).to.equal('0:14');
+		expect(environmentMatches('beamz-staging.com', '')).to.equal(false);
+		expect(environmentMatches('beamz-staging.com', 'beamz-staging.com')).to.equal(true);
+		const fresh = {...running, __updated: Date.now()};
+		expect(runInProgress([fresh])).to.equal(true);
+		const quiet = {...running, __updated: Date.now() - 61 * 60 * 1000};
+		expect(runInProgress([quiet])).to.equal(false);
+		expect(displayedRun(quiet)?.status).to.equal('stopped');
+		expect(flowListStatus(flow, displayedRun(quiet))).to.equal('Stopped');
+		const onceStep: DevToolsAction = {...setup, key: 'name-the-project', once: true, completedAt: 1};
+		expect(stepRunRequest(onceStep, false)).to.equal(undefined);
+		expect(stepRunRequest(onceStep, true)).to.deep.equal({again: true});
+		expect(stepRunRequest(setup, false)).to.deep.equal({});
 	}
 
 	if (input.name === 'error text keeps a message and falls back otherwise') {
@@ -139,8 +205,10 @@ describe('Dev Tools view model', () => {
 	it('title uses the label', runTestCase({input: {name: 'title uses the label'}, result: {ok: true}}));
 	it('search keeps a title, key, or description match', runTestCase({input: {name: 'search keeps a title, key, or description match'}, result: {ok: true}}));
 	it('destructive filter drops safe actions', runTestCase({input: {name: 'destructive filter drops safe actions'}, result: {ok: true}}));
+	it('a recorded one-shot stays visible until hide ran, and run waits for enable', runTestCase({input: {name: 'a recorded one-shot stays visible until hide ran, and run waits for enable'}, result: {ok: true}}));
 	it('groups keep arrival order and counts', runTestCase({input: {name: 'groups keep arrival order and counts'}, result: {ok: true}}));
 	it('a destructive action runs only after the title is typed', runTestCase({input: {name: 'a destructive action runs only after the title is typed'}, result: {ok: true}}));
+	it('a flow status follows the newest run', runTestCase({input: {name: 'a flow status follows the newest run'}, result: {ok: true}}));
 	it('error text keeps a message and falls back otherwise', runTestCase({input: {name: 'error text keeps a message and falls back otherwise'}, result: {ok: true}}));
 	it('a stored selection survives and a missing key falls back', runTestCase({input: {name: 'a stored selection survives and a missing key falls back'}, result: {ok: true}}));
 });

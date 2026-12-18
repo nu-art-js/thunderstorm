@@ -10,13 +10,14 @@ import {MemStorage} from '@nu-art/ts-common/mem-storage';
 import {hashToUniqueId, stringToUniqueId} from '@nu-art/db-api-shared';
 import {MemKey_AccountId} from '@nu-art/user-account-backend';
 import type {DatabaseDef_AccessGroup, DocumentAccessInner} from '@nu-art/permissions-shared';
-import {AccessScope_Self, definePermissionScope, PermissionScope_AccessGroup} from '@nu-art/permissions-shared';
+import {AccessGroup_DbKey, AccessScope_Self, definePermissionScope, PermissionScope_AccessGroup} from '@nu-art/permissions-shared';
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds} from '../main/consts.js';
 import {wireDocumentAccess} from '../main/document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../main/access-group-stamp.js';
 import {type AccessGroupGateRow, type AccessGroupGateScope, assertAccessGroupWriteAllowed, callerHoldsScope} from '../main/access-group-update-gate.js';
 
 const adminGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/permissions-admin');
+const assignScopeGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/access-group:assign-scope');
 const GateTestScope = definePermissionScope('access-group-gate-test', ['read', 'write'] as const);
 
 const scopeRows: Record<string, AccessGroupGateScope> = {
@@ -31,6 +32,7 @@ type PreWrite = (item: Record<string, unknown>, original?: Record<string, unknow
 const documentWriteCheck = (): PreWrite => {
 	const preWrites: PreWrite[] = [];
 	const db = {
+		dbDef: {dbKey: AccessGroup_DbKey},
 		collection: {validateItem() {}},
 		registerPreWriteInterceptor(fn: PreWrite) { preWrites.push(fn); },
 		registerQueryInterceptor() {},
@@ -62,10 +64,10 @@ describe('access group owner gate', () => {
 		await new MemStorage().init(async () => {
 			MemKey_AccountId.set(creatorAccountId as never);
 			const access = accessGroupCreateAccess(groupId, creatorPersonalGroupId());
-			expect(access.readers).to.have.members([adminGroupId, creatorGroupId, groupId]);
-			expect(access.writers).to.have.members([adminGroupId, creatorGroupId]);
-			expect(access.deleters).to.have.members([adminGroupId, creatorGroupId]);
-			expect(access.owners).to.have.members([adminGroupId, creatorGroupId]);
+			expect(access.readers).to.have.members([adminGroupId, assignScopeGroupId, creatorGroupId, groupId]);
+			expect(access.writers).to.have.members([adminGroupId, assignScopeGroupId, creatorGroupId]);
+			expect(access.deleters).to.have.members([adminGroupId, assignScopeGroupId, creatorGroupId]);
+			expect(access.owners).to.have.members([adminGroupId, assignScopeGroupId, creatorGroupId]);
 		});
 	});
 
@@ -75,8 +77,8 @@ describe('access group owner gate', () => {
 			await new MemStorage().init(async () => {
 				MemKey_ServiceAccountId.set('bootstrap-admin');
 				expect(accessGroupCreateAccess(groupId, creatorPersonalGroupId())).to.deep.equal({
-					readers: [adminGroupId, groupId],
-					writers: [adminGroupId],
+					readers: [adminGroupId, assignScopeGroupId, groupId],
+					writers: [adminGroupId, assignScopeGroupId],
 					deleters: [],
 					owners: [],
 				});

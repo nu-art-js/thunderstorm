@@ -5,7 +5,7 @@
  */
 
 import {useEffect, useState} from 'react';
-import {actionTitle, lastRunLabel, type DevToolsAction} from './dev-tools-model.js';
+import {actionTitle, alreadyRan, lastRunLabel, recordedRunLabel, type DevToolsAction} from './dev-tools-model.js';
 
 export type DevToolsLogLine = {
 	time: string;
@@ -21,11 +21,13 @@ type Props = {
 	lastRun?: string;
 	canRun: boolean;
 	running: boolean;
+	armed: boolean;
 	confirm: string;
 	runIsEnabled: boolean;
 	log: DevToolsLogLine[];
 	emptyLabel: string;
 	onConfirm: (value: string) => void;
+	onArm: () => void;
 	onRun: () => void;
 	onClearLog: () => void;
 };
@@ -41,6 +43,7 @@ export function DevToolsActionDetail(props: Props) {
 
 	const action = props.action;
 	const title = actionTitle(action);
+	const ran = alreadyRan(action);
 	const runLabel = props.running ? 'Running' : 'Run';
 	const runClass = action.destructive
 		? 'dev-tools__run dev-tools__run--danger'
@@ -52,6 +55,7 @@ export function DevToolsActionDetail(props: Props) {
 				<div className="dev-tools__detail-body">
 					<div className="dev-tools__meta">
 						<span className="dev-tools__group-name">{action.group}</span>
+						{action.once && <span className="dev-tools__pill dev-tools__pill--once">One-off</span>}
 						{action.destructive && (
 							<span className="dev-tools__pill">
 								<WarningIcon/>
@@ -69,6 +73,12 @@ export function DevToolsActionDetail(props: Props) {
 							<dt className="dev-tools__fact-label">Environment</dt>
 							<dd className="dev-tools__fact-value dev-tools__mono">{props.environment}</dd>
 						</div>
+						{action.once && (
+							<div className="dev-tools__fact">
+								<dt className="dev-tools__fact-label">This environment</dt>
+								<dd className="dev-tools__fact-value">{recordedRunLabel(action.completedAt)}</dd>
+							</div>
+						)}
 						<div className="dev-tools__fact">
 							<dt className="dev-tools__fact-label">Last run</dt>
 							<dd className="dev-tools__fact-value">{lastRunLabel(props.lastRun)}</dd>
@@ -99,11 +109,18 @@ export function DevToolsActionDetail(props: Props) {
 								onChange={event => props.onConfirm(event.target.value)}
 							/>
 						)}
+						{ran && !props.armed && (
+							<button type="button" className="dev-tools__enable" onClick={props.onArm}>
+								Enable another run
+							</button>
+						)}
 						<button type="submit" className={runClass} disabled={!props.runIsEnabled}>
 							<PlayIcon/>
 							{runLabel}
 						</button>
 					</div>
+					{ran && !props.armed && <p className="dev-tools__note">This one-off already succeeded here. Enable it to run it again.</p>}
+					{ran && props.armed && <p className="dev-tools__note">Another run is enabled. A success records it on this environment again.</p>}
 					{!props.canRun && <p className="dev-tools__note">Running an action requires developer:run-actions.</p>}
 				</form>
 			</section>
