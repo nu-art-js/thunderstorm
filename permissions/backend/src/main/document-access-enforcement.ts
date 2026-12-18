@@ -2,7 +2,7 @@ import type {DB_Prototype} from '@nu-art/db-api-shared';
 import {hashToUniqueId} from '@nu-art/db-api-shared';
 import type {ModuleBE_BaseDB, PreWriteInterceptor, QueryInterceptor, PreDeleteInterceptor} from '@nu-art/db-api-backend';
 import type {DatabaseDef_AccessGroup, DocumentAccessFields, DocumentAccessInner, ScopedAccessIds} from '@nu-art/permissions-shared';
-import {AccessScope_Self, AllDocumentAccessKeys} from '@nu-art/permissions-shared';
+import {AccessGroup_DbKey, AccessScope_Self, AllDocumentAccessKeys} from '@nu-art/permissions-shared';
 import {filterDuplicates, tsValidateResult, tsValidator_arrayOfUniqueIds, UniqueId} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {MemKey} from '@nu-art/ts-common/mem-storage/MemStorage';
@@ -72,6 +72,29 @@ function withAdminReader(access: DocumentAccessInner): DocumentAccessInner {
 		...access,
 		readers: filterDuplicates([...(access.readers ?? []), permissionsAdminGroupId]),
 	};
+}
+
+// The read bucket and the bootstrap service account keep bootstrap as their only writer.
+const readBucketGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/read-bucket');
+const bootstrapServiceAccountGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('bootstrap-admin');
+
+/**
+ * Permissions Admin can load an ordinary access group and change its members.
+ * Example: readers [creator] and writers [creator] become readers [creator, admin] and writers [creator, admin].
+ */
+function withAdminAssigner(access: DocumentAccessInner): DocumentAccessInner {
+	return {
+		...withAdminReader(access),
+		writers: filterDuplicates([...(access.writers ?? []), permissionsAdminGroupId]),
+	};
+}
+
+function stampAccessGroupAssigner(dbKey: string, dbItem: {_id?: string}, access: DocumentAccessInner | undefined): DocumentAccessInner | undefined {
+	if (dbKey !== AccessGroup_DbKey || !access)
+		return access;
+	if (dbItem._id === readBucketGroupId || dbItem._id === bootstrapServiceAccountGroupId)
+		return access;
+	return withAdminAssigner(access);
 }
 
 function assertCallerAccess(access: Partial<DocumentAccessInner>, callerIds: UniqueId[], ...keys: (keyof DocumentAccessInner)[]): void {
@@ -144,7 +167,7 @@ function createPreWriteInterceptor<Database extends DB_Prototype>(
 			}
 
 			if (item.__access)
-				item.__access = withAdminReader(item.__access);
+				item.__access = stampAccessGroupAssigner(dbKey, dbItem as {_id?: string}, withAdminReader(item.__access));
 
 			return;
 		}
@@ -153,7 +176,7 @@ function createPreWriteInterceptor<Database extends DB_Prototype>(
 		if (!existingAccess)
 			return;
 
-		item.__access = copyAccessFields(original as Record<string, unknown>).__access;
+		item.__access = stampAccessGroupAssigner(dbKey, dbItem as {_id?: string}, copyAccessFields(original as Record<string, unknown>).__access);
 		assertCallerAccess(existingAccess, resolveAccessIds(scopedDict, scopeKeysProvider()), 'writers', 'owners');
 	};
 }

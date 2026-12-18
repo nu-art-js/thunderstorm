@@ -6,7 +6,7 @@ import type {DatabaseDef_AccessGroup, DocumentAccessInner} from '@nu-art/permiss
 import {MemKey_ServiceAccountId} from './consts.js';
 
 // Same id as GroupId_PermissionsAdmin. Kept local to avoid a cycle with ModuleBE_Permissions.
-const permissionsAdminGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/permissions-admin');
+export const permissionsAdminGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/permissions-admin');
 
 /**
  * The personal group of the account that is creating, or undefined for a system create.

@@ -31,13 +31,26 @@ type EnsureGroup = {
  * Example: capabilityEnsureIsDirty(undefined, {members: ['sa']}) is true.
  * Example: capabilityEnsureIsDirty({members: [], scopeEntries: []}, {members: [], scopeEntries: ['c']}) is true.
  * Example: capabilityEnsureIsDirty({members: [], scopeEntries: ['old']}, {members: [], excludeScopeEntries: ['old']}) is true.
+ * Example: capabilityEnsureIsDirty({members: ['sa'], __access: {readers: ['g'], writers: ['g']}}, {members: ['sa']}, 'admin') is true.
  */
 export function capabilityEnsureIsDirty(
-	existing: {members?: readonly string[]; scopeEntries?: readonly string[]} | undefined,
+	existing: {
+		members?: readonly string[];
+		scopeEntries?: readonly string[];
+		__access?: {readers?: readonly string[]; writers?: readonly string[]};
+	} | undefined,
 	desired: Pick<CapabilityEnsureDesired, 'members' | 'excludeMembers' | 'scopeEntries' | 'excludeScopeEntries'>,
+	adminGroupId?: string,
 ): boolean {
 	if (!existing)
 		return true;
+
+	if (adminGroupId) {
+		const readers = existing.__access?.readers ?? [];
+		const writers = existing.__access?.writers ?? [];
+		if (!readers.includes(adminGroupId) || !writers.includes(adminGroupId))
+			return true;
+	}
 
 	const members = new Set(existing.members ?? []);
 	if (desired.members.some(member => !members.has(member)))

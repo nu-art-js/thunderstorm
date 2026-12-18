@@ -10,7 +10,7 @@ import {MemStorage} from '@nu-art/ts-common/mem-storage';
 import {hashToUniqueId, stringToUniqueId} from '@nu-art/db-api-shared';
 import {MemKey_AccountId} from '@nu-art/user-account-backend';
 import type {DatabaseDef_AccessGroup, DocumentAccessInner} from '@nu-art/permissions-shared';
-import {AccessScope_Self, definePermissionScope, PermissionScope_AccessGroup} from '@nu-art/permissions-shared';
+import {AccessGroup_DbKey, AccessScope_Self, definePermissionScope, PermissionScope_AccessGroup} from '@nu-art/permissions-shared';
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds} from '../main/consts.js';
 import {wireDocumentAccess} from '../main/document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../main/access-group-stamp.js';
@@ -31,6 +31,7 @@ type PreWrite = (item: Record<string, unknown>, original?: Record<string, unknow
 const documentWriteCheck = (): PreWrite => {
 	const preWrites: PreWrite[] = [];
 	const db = {
+		dbDef: {dbKey: AccessGroup_DbKey},
 		collection: {validateItem() {}},
 		registerPreWriteInterceptor(fn: PreWrite) { preWrites.push(fn); },
 		registerQueryInterceptor() {},
