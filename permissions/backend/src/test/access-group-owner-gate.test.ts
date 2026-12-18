@@ -17,6 +17,7 @@ import {accessGroupCreateAccess, creatorPersonalGroupId} from '../main/access-gr
 import {type AccessGroupGateRow, type AccessGroupGateScope, assertAccessGroupWriteAllowed, callerHoldsScope} from '../main/access-group-update-gate.js';
 
 const adminGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/permissions-admin');
+const assignScopeGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/access-group:assign-scope');
 const GateTestScope = definePermissionScope('access-group-gate-test', ['read', 'write'] as const);
 
 const scopeRows: Record<string, AccessGroupGateScope> = {
@@ -63,10 +64,10 @@ describe('access group owner gate', () => {
 		await new MemStorage().init(async () => {
 			MemKey_AccountId.set(creatorAccountId as never);
 			const access = accessGroupCreateAccess(groupId, creatorPersonalGroupId());
-			expect(access.readers).to.have.members([adminGroupId, creatorGroupId, groupId]);
-			expect(access.writers).to.have.members([adminGroupId, creatorGroupId]);
-			expect(access.deleters).to.have.members([adminGroupId, creatorGroupId]);
-			expect(access.owners).to.have.members([adminGroupId, creatorGroupId]);
+			expect(access.readers).to.have.members([adminGroupId, assignScopeGroupId, creatorGroupId, groupId]);
+			expect(access.writers).to.have.members([adminGroupId, assignScopeGroupId, creatorGroupId]);
+			expect(access.deleters).to.have.members([adminGroupId, assignScopeGroupId, creatorGroupId]);
+			expect(access.owners).to.have.members([adminGroupId, assignScopeGroupId, creatorGroupId]);
 		});
 	});
 
@@ -76,8 +77,8 @@ describe('access group owner gate', () => {
 			await new MemStorage().init(async () => {
 				MemKey_ServiceAccountId.set('bootstrap-admin');
 				expect(accessGroupCreateAccess(groupId, creatorPersonalGroupId())).to.deep.equal({
-					readers: [adminGroupId, groupId],
-					writers: [adminGroupId],
+					readers: [adminGroupId, assignScopeGroupId, groupId],
+					writers: [adminGroupId, assignScopeGroupId],
 					deleters: [],
 					owners: [],
 				});

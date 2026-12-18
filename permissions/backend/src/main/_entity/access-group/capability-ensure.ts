@@ -40,15 +40,16 @@ export function capabilityEnsureIsDirty(
 		__access?: {readers?: readonly string[]; writers?: readonly string[]};
 	} | undefined,
 	desired: Pick<CapabilityEnsureDesired, 'members' | 'excludeMembers' | 'scopeEntries' | 'excludeScopeEntries'>,
-	adminGroupId?: string,
+	adminGroupId?: string | readonly string[],
 ): boolean {
 	if (!existing)
 		return true;
 
-	if (adminGroupId) {
+	const requiredIds = adminGroupId === undefined ? [] : typeof adminGroupId === 'string' ? [adminGroupId] : [...adminGroupId];
+	if (requiredIds.length > 0) {
 		const readers = existing.__access?.readers ?? [];
 		const writers = existing.__access?.writers ?? [];
-		if (!readers.includes(adminGroupId) || !writers.includes(adminGroupId))
+		if (requiredIds.some(id => !readers.includes(id) || !writers.includes(id)))
 			return true;
 	}
 

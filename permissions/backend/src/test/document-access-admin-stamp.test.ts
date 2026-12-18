@@ -13,6 +13,7 @@ import {MemKey_UserAccessIds} from '../main/consts.js';
 import {wireDocumentAccess} from '../main/document-access-enforcement.js';
 
 const adminGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/permissions-admin');
+const assignScopeGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/access-group:assign-scope');
 
 type PreWrite = (item: Record<string, unknown>, original?: Record<string, unknown>) => Promise<void> | void;
 type Query = (query: {where?: Record<string, unknown>}) => {where?: Record<string, unknown>};
@@ -105,8 +106,8 @@ describe('document access admin stamp', () => {
 				__access: {readers: [], writers: [], deleters: [], owners: []},
 			};
 			await preWrite(item, original);
-			expect(item.__access?.readers).to.have.members(['caller-group', adminGroupId]);
-			expect(item.__access?.writers).to.have.members(['caller-group', adminGroupId]);
+			expect(item.__access?.readers).to.have.members(['caller-group', adminGroupId, assignScopeGroupId]);
+			expect(item.__access?.writers).to.have.members(['caller-group', adminGroupId, assignScopeGroupId]);
 			expect(item.__access?.deleters).to.deep.equal([]);
 			expect(item.__access?.owners).to.deep.equal([]);
 		});
