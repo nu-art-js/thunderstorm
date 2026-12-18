@@ -79,6 +79,8 @@ const harness = window as Window & {
 	TestHoldExecute?: boolean;
 	TestPublishRun?: () => void;
 	TestRelease?: () => void;
+	TestLastExecute?: {key: string; again?: boolean; retry?: boolean};
+	TestStopped?: string;
 };
 harness.TestRuns = {runs};
 
@@ -131,6 +133,8 @@ const actions = [
 		group: 'Maintenance',
 		description: 'Retire service accounts that no longer have an owner.',
 		destructive: true,
+		once: true,
+		completedAt: dec2,
 		steps: ['retire-orphan-accounts'],
 	},
 	{
@@ -163,6 +167,7 @@ ModuleFE_ActionProcessor.vv1.list = () => ({
 
 ModuleFE_ActionProcessor.vv1.execute = (payload) => ({
 	executeSync: () => new Promise<void>(resolve => {
+		harness.TestLastExecute = payload;
 		if (!harness.TestHoldExecute) {
 			resolve();
 			return;
@@ -185,8 +190,14 @@ ModuleFE_ActionProcessor.vv1.execute = (payload) => ({
 	}),
 });
 
-ModuleFE_ActionProcessor.vv1.stop = () => ({
-	executeSync: async () => undefined,
+ModuleFE_ActionProcessor.vv1.stop = (payload) => ({
+	executeSync: async () => {
+		harness.TestStopped = payload.key;
+		const now = Date.now();
+		harness.TestRuns!.runs = harness.TestRuns!.runs.map(run => run.actionKey === payload.key && run.status === 'running'
+			? {...run, status: 'stopping', stopAfterStep: true, __updated: now}
+			: run);
+	},
 });
 
 ModuleFE_ActionRun.query = async () => harness.TestRuns?.runs ?? [];

@@ -190,4 +190,80 @@ test('running one step that already ran waits for another run to be enabled', as
 	await expect(named.getByRole('button', {name: 'Already run'})).toBeDisabled();
 	await named.getByRole('button', {name: 'Enable another run'}).click();
 	await expect(named.getByRole('button', {name: 'Run only Name the project'})).toBeEnabled();
+	mkdirSync(dist, {recursive: true});
+	await page.screenshot({path: resolve(dist, '11-finished-step-sends-again.png'), fullPage: true});
+	await named.getByRole('button', {name: 'Run only Name the project'}).click();
+	await page.waitForFunction(() => {
+		const sent = (window as unknown as {TestLastExecute?: {key?: string; again?: boolean}}).TestLastExecute;
+		return sent?.key === 'name-the-project' && sent.again === true;
+	});
+});
+
+test('stop, retry, the filters, and a stopped row are on the screen', async ({page}) => {
+	mkdirSync(dist, {recursive: true});
+	await page.setViewportSize({width: 1280, height: 900});
+	await page.goto('/src/test/dev-tools-flow/index.html');
+	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
+
+	const actions = page.getByRole('region', {name: 'Actions'});
+	await actions.getByRole('button', {name: 'Removes data'}).click();
+	await expect(actions.getByRole('button', {name: /Prepare a project/})).toHaveCount(0);
+	await expect(actions.getByRole('button', {name: /Repair access/})).toHaveCount(0);
+	await expect(actions.getByRole('button', {name: /Knowledge forest/})).toBeVisible();
+	await expect(actions.getByRole('button', {name: /Knowledge access restamp/})).toBeVisible();
+	await page.screenshot({path: resolve(dist, '06-filter-removes-data.png'), fullPage: true});
+
+	await actions.getByRole('button', {name: 'Removes data'}).click();
+	await actions.getByRole('button', {name: 'Hide finished'}).click();
+	await expect(actions.getByRole('button', {name: /MCP orphan service accounts/})).toHaveCount(0);
+	await expect(actions.getByRole('button', {name: /Prepare a project/})).toBeVisible();
+	await expect(actions.getByRole('button', {name: /Knowledge forest/})).toBeVisible();
+	await page.screenshot({path: resolve(dist, '07-filter-hide-finished.png'), fullPage: true});
+	await actions.getByRole('button', {name: 'Hide finished'}).click();
+
+	await page.evaluate(() => {
+		const now = Date.now();
+		const harness = window as unknown as {TestRuns: {runs: {actionKey: string; status: string; finishedAt?: number; __updated: number}[]}};
+		harness.TestRuns.runs = harness.TestRuns.runs.map(run => run.actionKey === 'prepare-a-project'
+			? {...run, status: 'stopped', finishedAt: now, __updated: now}
+			: run);
+	});
+	const stopped = page.getByRole('region', {name: 'Prepare a project'});
+	await expect(stopped.getByText('Stopped after step 2')).toBeVisible({timeout: 4000});
+	await expect(actions.getByRole('button', {name: /Prepare a project/})).toContainText('Stopped');
+	await expect(stopped.getByRole('button', {name: /Retry/})).toHaveCount(0);
+	await expect(stopped.getByRole('button', {name: 'Stop after this step'})).toHaveCount(0);
+	await expect(stopped.getByRole('button', {name: 'Run all'})).toBeEnabled();
+	await page.screenshot({path: resolve(dist, '10-stopped-run-offers-run-all.png'), fullPage: true});
+
+	await page.reload();
+	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
+	const prepare = page.getByRole('region', {name: 'Prepare a project'});
+	await expect(prepare.getByRole('button', {name: 'Stop after this step'})).toBeVisible({timeout: 4000});
+	await prepare.getByRole('button', {name: 'Stop after this step'}).click();
+	await expect(prepare.getByText('Stopping after step 2')).toBeVisible();
+	await expect(actions.getByRole('button', {name: /Prepare a project/})).toContainText('Stopping · step 2 of 3');
+	await expect(prepare.getByRole('button', {name: 'Stop after this step'})).toHaveCount(0);
+	await page.waitForFunction(() => (window as unknown as {TestStopped?: string}).TestStopped === 'prepare-a-project');
+	await page.screenshot({path: resolve(dist, '08-stop-after-this-step.png'), fullPage: true});
+
+	await page.evaluate(() => {
+		const harness = window as unknown as {TestRuns: {runs: {actionKey: string}[]}};
+		harness.TestRuns.runs = harness.TestRuns.runs.filter(run => run.actionKey === 'knowledge-forest');
+	});
+	await actions.getByRole('button', {name: /Knowledge forest/}).click();
+	const forest = page.getByRole('region', {name: 'Knowledge forest'});
+	await expect(forest.getByRole('button', {name: 'Retry step 3'})).toBeEnabled({timeout: 4000});
+	await expect(forest.getByRole('button', {name: 'Run all from start'})).toBeVisible();
+	await forest.getByRole('button', {name: 'Retry step 3'}).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByText('Drop organization tables')).toBeVisible();
+	await expect(dialog.getByRole('button', {name: 'Run 3 steps'})).toBeDisabled();
+	await dialog.getByLabel(/Type .+ to confirm/).fill(new URL(page.url()).host);
+	await page.screenshot({path: resolve(dist, '09-retry-failed-step.png'), fullPage: true});
+	await dialog.getByRole('button', {name: 'Run 3 steps'}).click();
+	await page.waitForFunction(() => {
+		const sent = (window as unknown as {TestLastExecute?: {key?: string; retry?: boolean}}).TestLastExecute;
+		return sent?.key === 'knowledge-forest' && sent.retry === true;
+	});
 });

@@ -306,6 +306,33 @@ describe('ActionRun flows', () => {
 		expect(latestMemoryRun('flow-retry-once')?.steps?.map(step => step.status)).to.deep.equal(['done', 'done']);
 	});
 
+	it('again runs a one-off step that already completed', async () => {
+		let calls = 0;
+		register({
+			key: 'once-again',
+			description: 'Once again',
+			group: 'Test',
+			once: true,
+			processor: async () => {
+				calls++;
+			},
+		});
+		register({
+			key: 'flow-again',
+			description: 'Run the one-off again',
+			group: 'Test',
+			steps: ['once-again'],
+		});
+
+		await ModuleBE_ActionProcessor.execute({key: 'once-again'});
+		expect(calls).to.equal(1);
+
+		await ModuleBE_ActionProcessor.execute({key: 'flow-again', again: true});
+		expect(calls).to.equal(2);
+		expect(latestMemoryRun('flow-again')?.status).to.equal('done');
+		expect(latestMemoryRun('flow-again')?.steps?.map(step => step.status)).to.deep.equal(['done']);
+	});
+
 	it('a stop that lands after the row is finished leaves it finished', () => {
 		const run = claimMemoryRun({
 			actionKey: 'late-stop',
