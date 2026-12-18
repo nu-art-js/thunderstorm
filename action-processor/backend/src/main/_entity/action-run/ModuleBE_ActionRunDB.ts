@@ -76,7 +76,6 @@ export class ModuleBE_ActionRunDB_Class
 		super.init();
 		bindActionRunPersistence({
 			insert: async (item) => withActionRunServerWrite(() => this.create.item(item)),
-			save: async (item) => withActionRunServerWrite(() => this.set.item(item)),
 			patch: async (id, patch) => writeActionRunPatch(this.collection, id, patch),
 			get: async (id) => this.query.unique(id as DB_ActionRun['_id']),
 			latest: async (actionKey) => {

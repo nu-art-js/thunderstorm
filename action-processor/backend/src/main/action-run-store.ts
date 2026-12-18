@@ -33,7 +33,6 @@ export type ActionRunPatch = {
 
 export type ActionRunPersistence = {
 	insert: (item: ActionRunDraft) => Promise<DB_ActionRun>;
-	save: (item: DB_ActionRun) => Promise<DB_ActionRun>;
 	patch: (id: string, patch: ActionRunPatch) => Promise<DB_ActionRun>;
 	get: (id: string) => Promise<DB_ActionRun | undefined>;
 	latest: (actionKey: string) => Promise<DB_ActionRun | undefined>;
@@ -176,18 +175,6 @@ export function patchMemoryRun(id: string, patch: ActionRunPatch): DB_ActionRun 
 
 	stored.__updated = Date.now();
 	return clone(stored);
-}
-
-export function saveMemoryRun(run: DB_ActionRun): DB_ActionRun {
-	const index = memory.findIndex(row => row._id === run._id);
-	const next = clone(run);
-	next.__updated = Date.now();
-	if (index < 0)
-		memory.push(next);
-	else
-		memory[index] = next;
-
-	return clone(next);
 }
 
 export function latestMemoryRun(actionKey: string): DB_ActionRun | undefined {
