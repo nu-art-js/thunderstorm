@@ -374,6 +374,11 @@ export class ModuleBE_ActionProcessor_Class
 			await markOnceComplete(this, key, Date.now());
 	}
 
+	/** Newest row for this key, including a run that is still going. Example: a flow whose current step is `doing`. */
+	latestRun(actionKey: string): Promise<DB_ActionRun | undefined> {
+		return this.latest(actionKey);
+	}
+
 	private async latest(actionKey: string): Promise<DB_ActionRun | undefined> {
 		const persistence = actionRunPersistence();
 		if (!persistence)
