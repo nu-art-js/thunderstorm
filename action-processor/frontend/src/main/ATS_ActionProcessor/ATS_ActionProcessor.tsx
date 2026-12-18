@@ -11,6 +11,7 @@ import {DevToolsActionDetail, type DevToolsLogLine} from './DevToolsActionDetail
 import {DevToolsActionList} from './DevToolsActionList.js';
 import {
 	actionTitle,
+	alreadyRan,
 	browserSelectionStore,
 	clearStoredSelection,
 	errorText,
@@ -35,6 +36,8 @@ function readActions(rows: ActionMetaData[]): DevToolsAction[] {
 			group: row.group,
 			label: extra.label,
 			destructive: extra.destructive === true,
+			once: extra.once === true ? true : undefined,
+			completedAt: typeof extra.completedAt === 'number' ? extra.completedAt : undefined,
 		};
 	});
 }
@@ -46,6 +49,8 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 	const [loadError, setLoadError] = useState<string | undefined>();
 	const [query, setQuery] = useState('');
 	const [destructiveOnly, setDestructiveOnly] = useState(false);
+	const [hideRan, setHideRan] = useState(false);
+	const [armedKey, setArmedKey] = useState<string | undefined>();
 	const [selectedKey, setSelectedKey] = useState<string | undefined>(() => readStoredSelection(browserSelectionStore()));
 	const [confirm, setConfirm] = useState('');
 	const [runningKey, setRunningKey] = useState<string | undefined>();
@@ -78,15 +83,17 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 		};
 	}, []);
 
-	const visible = filterDevToolsActions(actions, query, destructiveOnly);
+	const visible = filterDevToolsActions(actions, query, destructiveOnly, hideRan);
 	const groups = groupDevToolsActions(visible);
 	const selected = resolveSelectedAction(actions, visible, selectedKey);
 	const running = selected !== undefined && runningKey === selected.key;
-	const runIsEnabled = runEnabled({canRun, running, action: selected, confirm});
+	const armed = selected !== undefined && armedKey === selected.key;
+	const runIsEnabled = runEnabled({canRun, running, action: selected, confirm, armed});
 	const environment = typeof window === 'undefined' ? '' : window.location.host;
 
 	useEffect(() => {
 		setConfirm('');
+		setArmedKey(undefined);
 	}, [selected?.key]);
 
 	useEffect(() => {
@@ -106,20 +113,24 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 	};
 
 	const onRun = () => {
-		if (!selected || !runEnabled({canRun, running, action: selected, confirm}))
+		if (!selected || !runEnabled({canRun, running, action: selected, confirm, armed: armedKey === selected.key}))
 			return;
 
 		const action = selected;
 		const key = action.key;
+		const again = alreadyRan(action);
 		const started = Date.now();
 		setRunningKey(key);
-		void ModuleFE_ActionProcessor.vv1.execute({key}).executeSync()
+		void ModuleFE_ActionProcessor.vv1.execute(again ? {key, again: true} : {key}).executeSync()
 			.then(() => {
 				const clock = formatClock(new Date());
 				const took = formatDuration(Date.now() - started);
 				setLastRuns(prev => ({...prev, [key]: clock}));
 				setLog(prev => [{time: clock, ok: true, name: actionTitle(action), took}, ...prev]);
 				setConfirm('');
+				setArmedKey(current => current === key ? undefined : current);
+				if (action.once)
+					setActions(prev => prev.map(row => row.key === key ? {...row, once: true, completedAt: Date.now()} : row));
 			})
 			.catch((error: unknown) => {
 				const clock = formatClock(new Date());
@@ -152,10 +163,12 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 						total={actions.length}
 						query={query}
 						destructiveOnly={destructiveOnly}
+						hideRan={hideRan}
 						groups={groups}
 						selectedKey={selected?.key}
 						onQuery={setQuery}
 						onDestructiveOnly={setDestructiveOnly}
+						onHideRan={setHideRan}
 						onSelect={onSelect}
 					/>
 					<DevToolsActionDetail
@@ -164,11 +177,16 @@ export function ATS_ActionProcessor(props: {canRun?: boolean}) {
 						lastRun={selected ? lastRuns[selected.key] : undefined}
 						canRun={canRun}
 						running={running}
+						armed={armed}
 						confirm={confirm}
 						runIsEnabled={runIsEnabled}
 						log={log}
 						emptyLabel={actions.length === 0 ? 'The catalog is empty.' : 'No actions match this search.'}
 						onConfirm={setConfirm}
+						onArm={() => {
+							if (selected)
+								setArmedKey(selected.key);
+						}}
 						onRun={onRun}
 						onClearLog={() => setLog([])}
 					/>

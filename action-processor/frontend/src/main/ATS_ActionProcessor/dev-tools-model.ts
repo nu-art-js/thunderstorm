@@ -128,10 +128,30 @@ export function resolveSelectedAction(actions: DevToolsAction[], visible: DevToo
 	return visible[0];
 }
 
-export function filterDevToolsActions(actions: DevToolsAction[], query: string, destructiveOnly: boolean): DevToolsAction[] {
+/** A one-shot action whose success is already recorded on this environment. */
+export function alreadyRan(action: DevToolsAction | undefined): boolean {
+	return action?.once === true && typeof action.completedAt === 'number';
+}
+
+/**
+ * Clock for a recorded success. Example: recordedRunLabel(undefined) is "Not run on this environment".
+ * Example: recordedRunLabel(1_700_000_000_000) starts with "Ran ".
+ */
+export function recordedRunLabel(completedAt: number | undefined): string {
+	if (completedAt === undefined)
+		return 'Not run on this environment';
+
+	const stamp = new Date(completedAt).toISOString().slice(0, 16).replace('T', ' ');
+	return `Ran ${stamp} UTC`;
+}
+
+export function filterDevToolsActions(actions: DevToolsAction[], query: string, destructiveOnly: boolean, hideRan = false): DevToolsAction[] {
 	const needle = query.trim().toLowerCase();
 	return actions.filter(action => {
 		if (destructiveOnly && action.destructive !== true)
+			return false;
+
+		if (hideRan && alreadyRan(action))
 			return false;
 
 		if (!needle)
@@ -167,8 +187,11 @@ export function confirmReady(action: DevToolsAction | undefined, confirm: string
 	return confirm.trim() === actionTitle(action);
 }
 
-export function runEnabled(input: {canRun: boolean; running: boolean; action?: DevToolsAction; confirm: string}): boolean {
+export function runEnabled(input: {canRun: boolean; running: boolean; action?: DevToolsAction; confirm: string; armed?: boolean}): boolean {
 	if (!input.canRun || input.running || !input.action)
+		return false;
+
+	if (alreadyRan(input.action) && input.armed !== true)
 		return false;
 
 	return confirmReady(input.action, input.confirm);

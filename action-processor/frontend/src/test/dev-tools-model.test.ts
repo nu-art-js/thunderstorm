@@ -8,6 +8,7 @@ import {expect} from 'chai';
 import {runSingleTestCase, TestModel} from '@nu-art/testalot';
 import {
 	actionTitle,
+	alreadyRan,
 	clearStoredSelection,
 	confirmReady,
 	DevToolsSelectedActionKey,
@@ -17,6 +18,7 @@ import {
 	groupDevToolsActions,
 	lastRunLabel,
 	readStoredSelection,
+	recordedRunLabel,
 	resolveSelectedAction,
 	runEnabled,
 	writeStoredSelection,
@@ -68,6 +70,18 @@ const test = async (input: Input): Promise<Result> => {
 	if (input.name === 'destructive filter drops safe actions') {
 		const visible = filterDevToolsActions([setup, read], '', true);
 		expect(visible.map(action => action.key)).to.deep.equal(['setup-project']);
+	}
+
+	if (input.name === 'a recorded one-shot stays visible until hide ran, and run waits for enable') {
+		const ran: DevToolsAction = {...setup, once: true, completedAt: 1_700_000_000_000};
+		expect(alreadyRan(ran)).to.equal(true);
+		expect(alreadyRan(setup)).to.equal(false);
+		expect(filterDevToolsActions([ran, read], '', false).map(action => action.key)).to.deep.equal(['setup-project', 'read-diagnostics']);
+		expect(filterDevToolsActions([ran, read], '', false, true).map(action => action.key)).to.deep.equal(['read-diagnostics']);
+		expect(runEnabled({canRun: true, running: false, action: ran, confirm: 'Setup project'})).to.equal(false);
+		expect(runEnabled({canRun: true, running: false, action: ran, confirm: 'Setup project', armed: true})).to.equal(true);
+		expect(recordedRunLabel(undefined)).to.equal('Not run on this environment');
+		expect(recordedRunLabel(1_700_000_000_000)).to.equal('Ran 2023-11-14 22:13 UTC');
 	}
 
 	if (input.name === 'groups keep arrival order and counts') {
@@ -139,6 +153,7 @@ describe('Dev Tools view model', () => {
 	it('title uses the label', runTestCase({input: {name: 'title uses the label'}, result: {ok: true}}));
 	it('search keeps a title, key, or description match', runTestCase({input: {name: 'search keeps a title, key, or description match'}, result: {ok: true}}));
 	it('destructive filter drops safe actions', runTestCase({input: {name: 'destructive filter drops safe actions'}, result: {ok: true}}));
+	it('a recorded one-shot stays visible until hide ran, and run waits for enable', runTestCase({input: {name: 'a recorded one-shot stays visible until hide ran, and run waits for enable'}, result: {ok: true}}));
 	it('groups keep arrival order and counts', runTestCase({input: {name: 'groups keep arrival order and counts'}, result: {ok: true}}));
 	it('a destructive action runs only after the title is typed', runTestCase({input: {name: 'a destructive action runs only after the title is typed'}, result: {ok: true}}));
 	it('error text keeps a message and falls back otherwise', runTestCase({input: {name: 'error text keeps a message and falls back otherwise'}, result: {ok: true}}));

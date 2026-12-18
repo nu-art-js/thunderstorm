@@ -7,13 +7,17 @@
 import {ApiDefResolver, BodyApi, HttpMethod, QueryApi} from '@nu-art/api-types';
 import {Minute} from '@nu-art/ts-common';
 
-export type Request_ActionToProcess = { key: string; data?: any };
+export type Request_ActionToProcess = { key: string; data?: any; again?: boolean };
 export type ActionMetaData = {
 	key: string;
 	description: string;
 	group: string;
 	label?: string;
 	destructive?: boolean;
+	/** Present when a successful run on this environment is recorded and a later run must pass again. */
+	once?: boolean;
+	/** Ms epoch of the recorded success. Absent until a one-shot action has succeeded here. */
+	completedAt?: number;
 };
 
 export type ApiStruct_ActionProcessing = {

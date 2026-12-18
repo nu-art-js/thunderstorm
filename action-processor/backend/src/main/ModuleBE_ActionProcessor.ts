@@ -11,6 +11,7 @@ import {ApiHandler} from '@nu-art/http-server';
 import {ActionDeclaration} from './types.js';
 import {RAD_SetupProject} from './Action_SetupProject.js';
 import {withRefactoringActionLock} from './refactoring-action-lock.js';
+import {markOnceComplete, onceRecordKey, readOnceCompletions} from './action-once.js';
 
 type Action = {
 	action: (data: any) => Promise<any>;
@@ -50,12 +51,18 @@ export class ModuleBE_ActionProcessor_Class
 		if (exists(actionObj.declaration.visible) && !resolveContent(actionObj.declaration.visible))
 			throw HttpCodes._4XX.FORBIDDEN('Action Forbidden for User');
 
+		const once = actionObj.declaration.once === true;
+		if (once && action.again !== true && await this.completedAt(action.key) !== undefined)
+			throw HttpCodes._4XX.CONFLICT('This action already ran on this environment');
+
 		const refactoringAction = actionObj.action;
 		try {
 			this.logWarning(`ACTION '${action.key}' - EXECUTING`);
 			await withRefactoringActionLock(action.key, async () => {
 				await refactoringAction?.(action.data);
 			});
+			if (once)
+				await markOnceComplete(this, action.key, Date.now());
 			this.logWarning(`ACTION '${action.key}' - SUCCESSFUL`);
 		} catch (e: unknown) {
 			this.logError(`ACTION '${action.key}' - FAILED`, e as Error);
@@ -69,18 +76,29 @@ export class ModuleBE_ActionProcessor_Class
 
 	@ApiHandler(ApiDef_ActionProcessing.vv1.list)
 	async list(_query?: ApiStruct_ActionProcessing['vv1']['list']['Params']): Promise<ApiStruct_ActionProcessing['vv1']['list']['Response']> {
+		const completions = await readOnceCompletions(this);
 		return _values(this.actions)
 			.filter(action => !exists(action.declaration.visible) || resolveContent(action.declaration.visible))
 			.map(action => {
 				const declaration = action.declaration;
+				const once = declaration.once === true;
+				const completedAt = once ? completions[onceRecordKey(declaration.key)] : undefined;
 				return {
 					key: declaration.key,
 					label: declaration.label ?? declaration.key,
 					description: declaration.description,
 					group: declaration.group,
 					destructive: declaration.destructive === true,
+					...(once ? {once: true} : {}),
+					...(completedAt !== undefined ? {completedAt} : {}),
 				};
 			});
+	}
+
+	/** Example: completedAt('knowledge-forest-2026-11') is the ms epoch after a successful cutover on this environment. */
+	private async completedAt(actionKey: string): Promise<number | undefined> {
+		const completions = await readOnceCompletions(this);
+		return completions[onceRecordKey(actionKey)];
 	}
 }
 

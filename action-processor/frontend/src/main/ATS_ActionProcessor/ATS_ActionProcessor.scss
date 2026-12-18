@@ -199,6 +199,29 @@
       color: var(--color-text-primary);
       font-weight: var(--font-weight-medium);
     }
+
+    &--ran {
+      color: var(--color-text-muted);
+    }
+  }
+
+  &__ran {
+    flex-shrink: 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm, 12px);
+  }
+
+  &__enable {
+    height: 38px;
+    padding: 0 14px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--color-text-primary);
+    font: inherit;
+    font-weight: var(--font-weight-medium);
+    white-space: nowrap;
+    cursor: pointer;
   }
 
   &__action-name {

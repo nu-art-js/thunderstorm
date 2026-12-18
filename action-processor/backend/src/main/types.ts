@@ -16,4 +16,6 @@ export type ActionDeclaration = {
 	description: string;
 	group: string;
 	destructive?: boolean;
+	/** A successful run is recorded on this environment and the action stays visible but not runnable until a later run passes again. */
+	once?: boolean;
 };

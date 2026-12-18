@@ -4,16 +4,18 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-import {actionTitle, type DevToolsGroup} from './dev-tools-model.js';
+import {actionTitle, alreadyRan, type DevToolsGroup} from './dev-tools-model.js';
 
 type Props = {
 	total: number;
 	query: string;
 	destructiveOnly: boolean;
+	hideRan: boolean;
 	groups: DevToolsGroup[];
 	selectedKey?: string;
 	onQuery: (value: string) => void;
 	onDestructiveOnly: (value: boolean) => void;
+	onHideRan: (value: boolean) => void;
 	onSelect: (key: string) => void;
 };
 
@@ -47,6 +49,19 @@ export function DevToolsActionList(props: Props) {
 						<span className="dev-tools__switch-knob"/>
 					</button>
 				</div>
+				<div className="dev-tools__switch-row">
+					<span id="dev-tools-hide-ran">Hide ran</span>
+					<button
+						type="button"
+						role="switch"
+						className={props.hideRan ? 'dev-tools__switch dev-tools__switch--on' : 'dev-tools__switch'}
+						aria-checked={props.hideRan}
+						aria-labelledby="dev-tools-hide-ran"
+						onClick={() => props.onHideRan(!props.hideRan)}
+					>
+						<span className="dev-tools__switch-knob"/>
+					</button>
+				</div>
 			</div>
 			<div className="dev-tools__rows">
 				{props.groups.length === 0 && <p className="dev-tools__empty">{emptyLabel}</p>}
@@ -56,15 +71,22 @@ export function DevToolsActionList(props: Props) {
 						{group.items.map(action => {
 							const title = actionTitle(action);
 							const selected = action.key === props.selectedKey;
+							const ran = alreadyRan(action);
+							const className = [
+								'dev-tools__action',
+								selected ? 'dev-tools__action--selected' : '',
+								ran ? 'dev-tools__action--ran' : '',
+							].filter(Boolean).join(' ');
 							return (
 								<button
 									key={action.key}
 									type="button"
-									className={selected ? 'dev-tools__action dev-tools__action--selected' : 'dev-tools__action'}
+									className={className}
 									aria-current={selected ? 'true' : undefined}
 									onClick={() => props.onSelect(action.key)}
 								>
 									<span className="dev-tools__action-name">{title}</span>
+									{ran && <span className="dev-tools__ran">Ran</span>}
 									{action.destructive && <WarningIcon/>}
 								</button>
 							);
