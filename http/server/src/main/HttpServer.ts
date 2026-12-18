@@ -29,6 +29,18 @@ export type HttpServerConfig = {
 	tag: string
 	port?: number;
 	baseUrl: string;
+	/**
+	 * Portal a person opens, with no path. Tasks, knowledge, and circle invites read this.
+	 * Example: `https://beamz.dev`. Set on `ModuleBE_AppModule.httpServer.frontendOrigin`.
+	 * Sign-in publishes `apexOrigin` here when this is empty.
+	 */
+	frontendOrigin?: string;
+	/**
+	 * API origin, with no path. Auth and file URLs read this.
+	 * Example: `https://api.beamz.dev`. Set on `ModuleBE_AppModule.httpServer.apiOrigin`.
+	 * `baseUrl` is a path prefix, not either origin.
+	 */
+	apiOrigin?: string;
 	pathPrefix?: string;
 	cors: {
 		origins?: string[];
@@ -101,6 +113,20 @@ export class HttpServer
 
 	getBaseUrl(): string {
 		return this.config.baseUrl ?? '';
+	}
+
+	/** Portal origin, with no trailing slash. Empty when none is set. */
+	getFrontendOrigin(): string {
+		return this.trimmedOrigin(this.config.frontendOrigin);
+	}
+
+	/** API origin, with no trailing slash. Empty when none is set. */
+	getApiOrigin(): string {
+		return this.trimmedOrigin(this.config.apiOrigin);
+	}
+
+	private trimmedOrigin(value: string | undefined): string {
+		return (value ?? '').trim().replace(/\/$/, '');
 	}
 
 	addApiMiddleware(filter: (apiDef: ApiDef<any>) => boolean, ...middlewares: ServerApi_Middleware[]): this {
