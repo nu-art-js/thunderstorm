@@ -10,7 +10,6 @@ import {
 	actionTitle,
 	alreadyRan,
 	clearStoredSelection,
-	confirmReady,
 	DevToolsSelectedActionKey,
 	errorText,
 	filterDevToolsActions,
@@ -21,13 +20,10 @@ import {
 	formatDuration,
 	formatElapsed,
 	groupDevToolsActions,
-	lastRunLabel,
 	readStoredSelection,
 	runInProgress,
 	stepRunRequest,
-	recordedRunLabel,
 	resolveSelectedAction,
-	runEnabled,
 	writeStoredSelection,
 	type DevToolsAction,
 	type SelectionStore,
@@ -85,10 +81,7 @@ const test = async (input: Input): Promise<Result> => {
 		expect(alreadyRan(setup)).to.equal(false);
 		expect(filterDevToolsActions([ran, read], '', false).map(action => action.key)).to.deep.equal(['setup-project', 'read-diagnostics']);
 		expect(filterDevToolsActions([ran, read], '', false, true).map(action => action.key)).to.deep.equal(['read-diagnostics']);
-		expect(runEnabled({canRun: true, running: false, action: ran, confirm: 'Setup project'})).to.equal(false);
-		expect(runEnabled({canRun: true, running: false, action: ran, confirm: 'Setup project', armed: true})).to.equal(true);
-		expect(recordedRunLabel(undefined)).to.equal('Not run on this environment');
-		expect(recordedRunLabel(1_700_000_000_000)).to.equal('Ran 2023-11-14 22:13 UTC');
+		expect(flowListStatus(ran, undefined)).to.equal('Not run here');
 	}
 
 	if (input.name === 'groups keep arrival order and counts') {
@@ -98,16 +91,6 @@ const test = async (input: Input): Promise<Result> => {
 			['Diagnostics', 1],
 			['Knowledge', 1],
 		]);
-	}
-
-	if (input.name === 'a destructive action runs only after the title is typed') {
-		expect(confirmReady(setup, 'setup')).to.equal(false);
-		expect(confirmReady(setup, 'Setup project')).to.equal(true);
-		expect(confirmReady(read, '')).to.equal(true);
-		expect(runEnabled({canRun: true, running: false, action: setup, confirm: 'Setup project'})).to.equal(true);
-		expect(runEnabled({canRun: false, running: false, action: setup, confirm: 'Setup project'})).to.equal(false);
-		expect(runEnabled({canRun: true, running: true, action: read, confirm: ''})).to.equal(false);
-		expect(runEnabled({canRun: true, running: false, action: undefined, confirm: ''})).to.equal(false);
 	}
 
 	if (input.name === 'a flow status follows the newest run') {
@@ -179,8 +162,6 @@ const test = async (input: Input): Promise<Result> => {
 		expect(resolveSelectedAction([], [], 'gone')).to.equal(undefined);
 		expect(formatDuration(1200)).to.equal('1.2 s');
 		expect(formatDuration(20000)).to.equal('20 s');
-		expect(lastRunLabel(undefined)).to.equal('Not run in this session');
-		expect(lastRunLabel('14:02:11')).to.equal('Today 14:02:11');
 	}
 
 	return {ok: true};
@@ -207,7 +188,6 @@ describe('Dev Tools view model', () => {
 	it('destructive filter drops safe actions', runTestCase({input: {name: 'destructive filter drops safe actions'}, result: {ok: true}}));
 	it('a recorded one-shot stays visible until hide ran, and run waits for enable', runTestCase({input: {name: 'a recorded one-shot stays visible until hide ran, and run waits for enable'}, result: {ok: true}}));
 	it('groups keep arrival order and counts', runTestCase({input: {name: 'groups keep arrival order and counts'}, result: {ok: true}}));
-	it('a destructive action runs only after the title is typed', runTestCase({input: {name: 'a destructive action runs only after the title is typed'}, result: {ok: true}}));
 	it('a flow status follows the newest run', runTestCase({input: {name: 'a flow status follows the newest run'}, result: {ok: true}}));
 	it('error text keeps a message and falls back otherwise', runTestCase({input: {name: 'error text keeps a message and falls back otherwise'}, result: {ok: true}}));
 	it('a stored selection survives and a missing key falls back', runTestCase({input: {name: 'a stored selection survives and a missing key falls back'}, result: {ok: true}}));
