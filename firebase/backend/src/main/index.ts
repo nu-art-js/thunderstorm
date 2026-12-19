@@ -41,6 +41,7 @@ export * from './functions/ModuleBE_BaseFunction.js';
 export * from './functions/ModuleBE_ExpressFunction_Class.js';
 export * from './functions/ModuleBE_FirebaseDBListener.js';
 export * from './functions/ModuleBE_FirebaseScheduler.js';
+export * from './functions/ModuleBE_Scheduler.js';
 export * from './functions/ModuleBE_PubSubFunction.js';
 export * from './functions/ModuleBE_StorageListener.js';
 
