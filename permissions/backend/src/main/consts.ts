@@ -27,6 +27,10 @@ export const MemKey_UserEntityContexts = new MemKey<DBPointer[]>('user-entity-co
 export const MemKey_ServiceAccountId = new MemKey<string>('service-account-id');
 export const MemKey_UserAccessIds = new MemKey<ScopedAccessIds>('user-access-ids');
 
+/** Set by `boundCallerAccessBy` so a later reload of this request applies the same bound. */
+export type CallerAccessBound = {accountId: UniqueId; exemptGroupIds: UniqueId[]};
+export const MemKey_CallerAccessBound = new MemKey<CallerAccessBound>('caller-access-bound');
+
 /**
  * Extra readers for a login session created in this context. A refreshed session keeps them.
  * Example: a sign-in to Alice's MCP connection by Erin is readable by Alice and Erin, not only by the connection's job account.

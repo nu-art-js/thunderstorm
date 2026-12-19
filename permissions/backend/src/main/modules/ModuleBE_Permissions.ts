@@ -38,7 +38,8 @@ import {
 	registerTransactionPreClose,
 	type TransactionWrapper,
 } from '@nu-art/firebase-backend';
-import {MemKey_ServiceAccountId, MemKey_SessionExtraReaders, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
+import {MemKey_CallerAccessBound, MemKey_ServiceAccountId, MemKey_SessionExtraReaders, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
+import {ModuleBE_PermissionsAssert} from './ModuleBE_PermissionsAssert.js';
 import {type AccessContextResolver, wireDocumentAccess, withDocumentAccessBypass} from '../document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
@@ -919,6 +920,19 @@ class ModuleBE_Permissions_Class
 	// --- Bounding a caller by another account ---
 
 	/**
+	 * Load this caller's permissions the way the request did, then apply the bound again when one was set.
+	 * A room group granted during this request is invisible until this runs in the request's own store.
+	 */
+	async reloadCallerAccess(): Promise<void> {
+		await ModuleBE_PermissionsAssert.LoadPermissionsMiddleware();
+		const bound = MemKey_CallerAccessBound.peak();
+		if (!bound)
+			return;
+
+		await this.boundCallerAccessBy(bound.accountId, bound.exemptGroupIds);
+	}
+
+	/**
 	 * Limit this request to what another account may also reach.
 	 * Access ids: keep those the bounding account holds, plus the caller's own personal ids and the `exemptGroupIds` the caller holds. Nothing is added.
 	 * Scopes: cap each at the bounding account's value. Drop a scope it lacks. Keep scopes the exempt groups grant.
@@ -926,6 +940,7 @@ class ModuleBE_Permissions_Class
 	 * Example: the job holds `tasks:write`, the person `tasks:read`, so the request has `tasks:read`.
 	 */
 	async boundCallerAccessBy(boundingAccountId: UniqueId, exemptGroupIds: UniqueId[] = []): Promise<void> {
+		MemKey_CallerAccessBound.set({accountId: boundingAccountId, exemptGroupIds});
 		const boundingId = stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(boundingAccountId);
 		// Consented unmanipulated read: the bounding row belongs to another account, so the caller's filter cannot see it.
 		const bounding = await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(boundingId);
