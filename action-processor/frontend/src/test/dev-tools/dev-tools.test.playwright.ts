@@ -18,34 +18,38 @@ test('dev tools lists registered actions, keeps the last selection, and follows 
 	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
 	const actions = page.getByRole('region', {name: 'Actions'});
 	await expect(page.getByRole('heading', {name: 'Refactoring Actions'})).toBeVisible();
+	await expect(page.getByText('Flows run on the server. Closing this tab does not stop a run.')).toBeVisible();
 	await expect(page.getByRole('region', {name: 'Setup project'}).getByText('One-off')).toHaveCount(0);
-	await expect(actions.getByRole('button', {name: /Setup project/})).toBeVisible();
+	await expect(page.getByRole('region', {name: 'Setup project'}).getByText('1 step')).toBeVisible();
+	await expect(page.getByRole('region', {name: 'Setup project'}).getByText('Not run on this environment')).toBeVisible();
+	await expect(actions.getByRole('button', {name: /Setup project/})).toContainText('Not run here');
 	await expect(actions.getByRole('button', {name: /Knowledge access restamp/})).toBeVisible();
-	await expect(page.getByLabel('Paste or type Setup project to confirm')).toBeVisible();
-	await expect(page.getByRole('button', {name: 'Run'})).toBeDisabled();
+	await expect(page.getByRole('region', {name: 'Setup project'}).getByRole('button', {name: 'Run all'})).toBeEnabled();
 	await page.screenshot({path: resolve(dist, '00-dev-tools-light.png'), fullPage: true});
 
 	await actions.getByRole('button', {name: /Knowledge access restamp/}).click();
-	await expect(page.getByLabel('Paste or type Knowledge access restamp to confirm')).toBeVisible();
+	const restamp = page.getByRole('region', {name: 'Knowledge access restamp'});
+	await expect(restamp.getByText('Not run on this environment')).toBeVisible();
 	await expect(actions.getByRole('button', {name: /Knowledge access restamp/})).toHaveAttribute('aria-current', 'true');
 	await page.screenshot({path: resolve(dist, '01-dev-tools-selected.png'), fullPage: true});
 
 	await page.reload();
 	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
 	const actionsAfterRefresh = page.getByRole('region', {name: 'Actions'});
-	await expect(page.getByLabel('Paste or type Knowledge access restamp to confirm')).toBeVisible();
+	await expect(page.getByRole('region', {name: 'Knowledge access restamp'}).getByText('Not run on this environment')).toBeVisible();
 	await expect(actionsAfterRefresh.getByRole('button', {name: /Knowledge access restamp/})).toHaveAttribute('aria-current', 'true');
 	await page.screenshot({path: resolve(dist, '02-dev-tools-selection-kept.png'), fullPage: true});
 
-	await page.getByLabel('Paste or type Knowledge access restamp to confirm').fill('Knowledge access restamp');
-	await expect(page.getByRole('button', {name: 'Run'})).toBeEnabled();
+	await page.getByRole('region', {name: 'Knowledge access restamp'}).getByRole('button', {name: 'Run all'}).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByLabel('Type Knowledge access restamp to confirm')).toBeVisible();
+	await expect(dialog.getByRole('button', {name: 'Run 1 step'})).toBeDisabled();
+	await dialog.getByLabel('Type Knowledge access restamp to confirm').fill('Knowledge access restamp');
+	await expect(dialog.getByRole('button', {name: 'Run 1 step'})).toBeEnabled();
 	await page.screenshot({path: resolve(dist, '03-dev-tools-confirm-typed.png'), fullPage: true});
 
-	await page.getByRole('button', {name: 'Run'}).click();
-	const log = page.getByRole('region', {name: 'Run log'});
-	await expect(log.getByText('OK')).toBeVisible();
-	await expect(log.getByText('Knowledge access restamp')).toBeVisible();
-	await expect(page.getByText(/Today \d{2}:\d{2}:\d{2}/)).toBeVisible();
+	await dialog.getByRole('button', {name: 'Run 1 step'}).click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await page.screenshot({path: resolve(dist, '04-dev-tools-run-log.png'), fullPage: true});
 
 	await page.evaluate(() => {
@@ -57,7 +61,7 @@ test('dev tools lists registered actions, keeps the last selection, and follows 
 	const oneOff = page.getByRole('region', {name: 'Knowledge forest 2026-11'});
 	await expect(oneOff.getByText('One-off')).toBeVisible();
 	await expect(page.getByRole('region', {name: 'Actions'}).getByRole('button', {name: /Knowledge forest 2026-11/})).toContainText('One-off');
-	const description = oneOff.locator('.dev-tools__description');
+	const description = oneOff.locator('.dev-tools__step-desc');
 	await expect(description).toContainText('organization-unit');
 	const wrapped = await description.evaluate(el => {
 		const style = getComputedStyle(el);

@@ -47,13 +47,15 @@ export function DevToolsFlowDetail(props: Props) {
 	const [armedStep, setArmedStep] = useState<string | undefined>();
 	useEffect(() => setArmedStep(undefined), [props.action.key]);
 	const title = actionTitle(props.action);
-	const steps = props.action.steps ?? [];
+	const leaf = (props.action.steps ?? []).length === 0;
+	const steps = leaf ? [props.action.key] : props.action.steps ?? [];
 	const status = props.runsPhase === 'loading'
 		? 'Reading run state from the server…'
 		: flowDetailStatus(props.action, props.run);
-	const failedIndex = props.run?.steps?.findIndex(step => step.status === 'failed') ?? -1;
+	const failedFromRun = props.run?.steps?.findIndex(step => step.status === 'failed') ?? -1;
+	const failedIndex = failedFromRun >= 0 ? failedFromRun : (leaf && props.run?.status === 'failed' ? 0 : -1);
 	const ran = alreadyRan(props.action);
-	const buttons = props.runsPhase === 'ready' ? headerButtons(props, failedIndex, ran) : [];
+	const buttons = props.runsPhase === 'ready' ? headerButtons(props, steps, failedIndex, ran) : [];
 	const progress = flowStepNumber(props.run);
 	const fraction = !progress ? 0 : props.run?.status === 'done' ? 1 : progress.current / progress.total;
 
@@ -65,7 +67,7 @@ export function DevToolsFlowDetail(props: Props) {
 		}
 
 		setConfirm({
-			title: keys.length === steps.length ? `Run all ${keys.length} steps of ${title}?` : `Run ${keys.length} ${keys.length === 1 ? 'step' : 'steps'} of ${title}?`,
+			title: leaf ? `Run ${title}?` : keys.length === steps.length ? `Run all ${keys.length} steps of ${title}?` : `Run ${keys.length} ${keys.length === 1 ? 'step' : 'steps'} of ${title}?`,
 			keys,
 			onConfirm,
 		});
@@ -133,9 +135,9 @@ export function DevToolsFlowDetail(props: Props) {
 						{steps.map((stepKey, index) => {
 							const declared = actionByKey(props.actions, stepKey);
 							const recorded = props.run?.steps?.[index];
-							const stepStatus = recorded?.status ?? 'waiting';
+							const stepStatus = recorded?.status ?? (leaf ? runAsStepStatus(props.run) : 'waiting');
 							const stepName = declared ? actionTitle(declared) : stepKey;
-							const request = stepRunRequest(declared, armedStep === stepKey);
+							const request = stepRunRequest(declared, armedStep === stepKey || (leaf && props.armed));
 							const tags = stepFlowTags(stepKey, props.action.key, props.actions, props.runs);
 							return (
 								<li key={`${stepKey}-${index}`} className="dev-tools__step">
@@ -179,6 +181,8 @@ export function DevToolsFlowDetail(props: Props) {
 				<ConfirmRun
 					title={confirm.title}
 					environment={props.environment}
+					token={leaf ? title : props.environment}
+					leaf={leaf}
 					once={props.action.once === true}
 					steps={confirm.keys.map(key => ({
 						name: actionTitle(actionByKey(props.actions, key) ?? {key, description: '', group: ''}),
@@ -196,8 +200,7 @@ export function DevToolsFlowDetail(props: Props) {
 	);
 }
 
-function headerButtons(props: Props, failedIndex: number, ran: boolean): HeaderButton[] {
-	const steps = props.action.steps ?? [];
+function headerButtons(props: Props, steps: string[], failedIndex: number, ran: boolean): HeaderButton[] {
 	const disabled = !props.canRun || props.busy;
 	const status = props.run?.status;
 	if (status === 'stopping')
@@ -268,6 +271,19 @@ function headerButtons(props: Props, failedIndex: number, ran: boolean): HeaderB
 	}];
 }
 
+function runAsStepStatus(run: DevToolsRun | undefined): DevToolsRunStep['status'] {
+	if (run?.status === 'running' || run?.status === 'stopping')
+		return 'doing';
+
+	if (run?.status === 'done')
+		return 'done';
+
+	if (run?.status === 'failed')
+		return 'failed';
+
+	return 'waiting';
+}
+
 type HeaderButton = {
 	kind: 'all' | 'retry' | 'stop' | 'arm';
 	label: string;
@@ -308,6 +324,8 @@ function chipTiming(status: DevToolsRunStep['status'], recorded: DevToolsRunStep
 function ConfirmRun(props: {
 	title: string;
 	environment: string;
+	token: string;
+	leaf: boolean;
 	once: boolean;
 	steps: {name: string; destructive: boolean}[];
 	onCancel: () => void;
@@ -318,7 +336,7 @@ function ConfirmRun(props: {
 	useEffect(() => {
 		input.current?.focus();
 	}, []);
-	const ready = environmentMatches(props.environment, typed);
+	const ready = environmentMatches(props.token, typed);
 	const count = props.steps.length;
 
 	return (
@@ -332,7 +350,9 @@ function ConfirmRun(props: {
 				<div className="dev-tools__confirm-body">
 					<h3 id="dev-tools-confirm-title" className="dev-tools__confirm-title">{props.title}</h3>
 					<p className="dev-tools__note">
-						On <span className="dev-tools__env">{props.environment}</span>. The server runs them in order and stops at the first failure. You can close this tab while it runs.
+						On <span className="dev-tools__env">{props.environment}</span>. {props.leaf
+							? 'The server runs this action. You can close this tab while it runs.'
+							: 'The server runs them in order and stops at the first failure. You can close this tab while it runs.'}
 					</p>
 					<ol className="dev-tools__confirm-steps">
 						{props.steps.map(step => (
@@ -348,7 +368,7 @@ function ConfirmRun(props: {
 						))}
 					</ol>
 					<label className="dev-tools__confirm-label" htmlFor="dev-tools-environment">
-						Type <code className="dev-tools__code">{props.environment}</code> to confirm
+						Type <code className="dev-tools__code">{props.token}</code> to confirm
 					</label>
 					<input
 						ref={input}
@@ -359,7 +379,7 @@ function ConfirmRun(props: {
 						onChange={event => setTyped(event.target.value)}
 					/>
 					{props.once && (
-						<p className="dev-tools__confirm-once">One-off: after it finishes, this flow is marked done for this environment.</p>
+						<p className="dev-tools__confirm-once">One-off: after it finishes, this {props.leaf ? 'action' : 'flow'} is marked done for this environment.</p>
 					)}
 				</div>
 				<div className="dev-tools__confirm-actions">

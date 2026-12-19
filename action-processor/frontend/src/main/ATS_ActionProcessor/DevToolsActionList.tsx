@@ -84,7 +84,7 @@ export function DevToolsActionList(props: Props) {
 										<span className="dev-tools__action-name">{title}</span>
 										{status && <span className="dev-tools__action-status">{status}</span>}
 									</span>
-									{action.once && !ran && !status && <span className="dev-tools__once">One-off</span>}
+									{action.once && !ran && <span className="dev-tools__once">One-off</span>}
 									{action.destructive && <WarningIcon/>}
 								</button>
 							);
