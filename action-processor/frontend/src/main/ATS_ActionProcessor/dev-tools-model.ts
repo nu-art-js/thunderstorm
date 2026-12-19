@@ -51,22 +51,7 @@ export function errorText(error: unknown, fallback: string): string {
 	return fallback;
 }
 
-export function formatClock(date: Date): string {
-	const hours = String(date.getHours()).padStart(2, '0');
-	const minutes = String(date.getMinutes()).padStart(2, '0');
-	const seconds = String(date.getSeconds()).padStart(2, '0');
-	return `${hours}:${minutes}:${seconds}`;
-}
-
-/** Clock shown on the action. Example: lastRunLabel('14:02:11') is "Today 14:02:11". */
-export function lastRunLabel(clock: string | undefined): string {
-	if (!clock)
-		return 'Not run in this session';
-
-	return `Today ${clock}`;
-}
-
-/** Elapsed time for one log row. Example: formatDuration(1200) is "1.2 s". */
+/** Elapsed time for one step. Example: formatDuration(1200) is "1.2 s". */
 export function formatDuration(elapsedMs: number): string {
 	const seconds = Math.max(0, elapsedMs) / 1000;
 	if (seconds < 10)
@@ -164,18 +149,6 @@ export function stepRunRequest(action: DevToolsAction | undefined, armed: boolea
 	return {again: true};
 }
 
-/**
- * Clock for a recorded success. Example: recordedRunLabel(undefined) is "Not run on this environment".
- * Example: recordedRunLabel(1_700_000_000_000) starts with "Ran ".
- */
-export function recordedRunLabel(completedAt: number | undefined): string {
-	if (completedAt === undefined)
-		return 'Not run on this environment';
-
-	const stamp = new Date(completedAt).toISOString().slice(0, 16).replace('T', ' ');
-	return `Ran ${stamp} UTC`;
-}
-
 export function filterDevToolsActions(actions: DevToolsAction[], query: string, destructiveOnly: boolean, hideRan = false): DevToolsAction[] {
 	const needle = query.trim().toLowerCase();
 	return actions.filter(action => {
@@ -209,23 +182,6 @@ export function groupDevToolsActions(actions: DevToolsAction[]): DevToolsGroup[]
 	}
 
 	return order.map(name => ({name, items: groups.get(name)!}));
-}
-
-export function confirmReady(action: DevToolsAction | undefined, confirm: string): boolean {
-	if (!action?.destructive)
-		return true;
-
-	return confirm.trim() === actionTitle(action);
-}
-
-export function runEnabled(input: {canRun: boolean; running: boolean; action?: DevToolsAction; confirm: string; armed?: boolean}): boolean {
-	if (!input.canRun || input.running || !input.action)
-		return false;
-
-	if (alreadyRan(input.action) && input.armed !== true)
-		return false;
-
-	return confirmReady(input.action, input.confirm);
 }
 
 const RunMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -297,21 +253,18 @@ export function flowStepNumber(run: DevToolsRun | undefined): {current: number; 
 
 /** Short line on the list row. Example: flowListStatus(flow, runningStep2) is "Running · step 2 of 3". */
 export function flowListStatus(action: DevToolsAction, run: DevToolsRun | undefined): string | undefined {
-	if (!action.steps)
-		return undefined;
-
 	if (!run)
 		return 'Not run here';
 
 	const progress = flowStepNumber(run);
-	if (run.status === 'running' && progress)
-		return `Running · step ${progress.current} of ${progress.total}`;
+	if (run.status === 'running')
+		return progress ? `Running · step ${progress.current} of ${progress.total}` : 'Running';
 
-	if (run.status === 'stopping' && progress)
-		return `Stopping · step ${progress.current} of ${progress.total}`;
+	if (run.status === 'stopping')
+		return progress ? `Stopping · step ${progress.current} of ${progress.total}` : 'Stopping';
 
-	if (run.status === 'failed' && progress)
-		return `Failed at step ${progress.current}`;
+	if (run.status === 'failed')
+		return progress ? `Failed at step ${progress.current}` : 'Failed';
 
 	if (run.status === 'stopped')
 		return 'Stopped';
@@ -328,17 +281,17 @@ export function flowDetailStatus(action: DevToolsAction, run: DevToolsRun | unde
 		return 'Not run on this environment';
 
 	const progress = flowStepNumber(run);
-	if (run.status === 'running' && progress)
-		return `Running · step ${progress.current} of ${progress.total}`;
+	if (run.status === 'running')
+		return progress ? `Running · step ${progress.current} of ${progress.total}` : 'Running';
 
-	if (run.status === 'stopping' && progress)
-		return `Stopping after step ${progress.current}`;
+	if (run.status === 'stopping')
+		return progress ? `Stopping after step ${progress.current}` : 'Stopping';
 
-	if (run.status === 'failed' && progress)
-		return `Stopped · step ${progress.current} failed at ${formatRunTime(run.finishedAt ?? run.startedAt)}`;
+	if (run.status === 'failed')
+		return progress ? `Stopped · step ${progress.current} failed at ${formatRunTime(run.finishedAt ?? run.startedAt)}` : 'Failed';
 
-	if (run.status === 'stopped' && progress)
-		return `Stopped after step ${progress.current}`;
+	if (run.status === 'stopped')
+		return progress ? `Stopped after step ${progress.current}` : 'Stopped';
 
 	if (run.status === 'done')
 		return `Done · ${formatRunDay(run.finishedAt ?? run.startedAt)}, ${formatRunTime(run.finishedAt ?? run.startedAt)}`;

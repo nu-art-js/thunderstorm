@@ -82,8 +82,7 @@
     width: 100%;
   }
 
-  &__detail,
-  &__log {
+  &__detail {
     background: var(--color-surface-raised);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-xl);
@@ -347,29 +346,10 @@
     padding-bottom: var(--space-base);
   }
 
-  &__meta,
-  &__title-row,
-  &__facts,
-  &__fact,
   &__pill,
-  &__run,
-  &__log-line {
+  &__run {
     display: flex;
     align-items: center;
-  }
-
-  &__meta {
-    flex-wrap: wrap;
-    gap: var(--space-md);
-  }
-
-  &__group-name,
-  &__fact-label {
-    color: var(--color-text-muted);
-  }
-
-  &__title-row {
-    gap: 6px;
   }
 
   &__name {
@@ -380,7 +360,6 @@
     line-height: 1.2;
   }
 
-  &__copy,
   &__icon-button {
     width: 32px;
     height: 32px;
@@ -405,41 +384,6 @@
     }
   }
 
-  &__copy--done {
-    background: var(--color-surface-input);
-    color: var(--color-state-success);
-  }
-
-  &__copied {
-    color: var(--color-state-success);
-  }
-
-  &__description {
-    height: fit-content;
-    min-width: 0;
-    max-width: 100%;
-    margin: 0;
-    color: var(--color-text-muted-hi);
-    line-height: 1.5;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  &__facts {
-    flex-wrap: wrap;
-    gap: 6px var(--space-lg);
-    margin: var(--space-xs) 0 0;
-  }
-
-  &__fact {
-    gap: 6px;
-  }
-
-  &__fact-value {
-    margin: 0;
-    color: var(--color-text-primary);
-  }
-
   &__pill {
     gap: 5px;
     padding: 0 var(--space-sm);
@@ -455,14 +399,6 @@
       background: var(--color-surface-input);
       color: var(--color-text-primary);
     }
-  }
-
-  &__form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-sm);
-    padding: var(--space-base) var(--space-lg) var(--space-lg);
-    border-top: 1px solid var(--color-border);
   }
 
   &__confirm-label {
@@ -516,70 +452,10 @@
     }
   }
 
-  &__log-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: var(--space-md) var(--space-base);
-    border-bottom: 1px solid var(--color-border);
-  }
-
-  &__log-title {
-    margin: 0;
-    color: var(--color-text-muted-hi);
-    font-size: var(--font-size-base);
-    font-weight: var(--font-weight-semibold);
-  }
-
-  &__log-body {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-height: 48px;
-    padding: var(--space-md) var(--space-base);
-    background: var(--color-surface-input);
-    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
-
-  &__log-line {
-    gap: 14px;
-  }
-
-  &__log-time,
-  &__log-empty,
-  &__log-took,
-  &__log-detail {
-    color: var(--color-text-muted);
-  }
-
-  &__log-name {
-    color: var(--color-text-muted-hi);
-  }
-
-  &__log-took {
-    margin-left: auto;
-  }
-
-  &__log-ok {
-    color: var(--color-state-success);
-    font-weight: var(--font-weight-medium);
-  }
-
-  &__log-fail {
-    color: var(--color-state-danger);
-    font-weight: var(--font-weight-medium);
-  }
-
-  &__mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  }
-
   &__search-input:focus-visible,
   &__confirm-input:focus-visible,
   &__action:focus-visible,
   &__run:focus-visible,
-  &__copy:focus-visible,
   &__icon-button:focus-visible,
   &__switch:focus-visible,
   &__icon-button:focus-visible {
@@ -722,6 +598,9 @@
   &__step-desc {
     margin: 0;
     color: var(--color-text-muted);
+    line-height: 1.5;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   &__step-error {
