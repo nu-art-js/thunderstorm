@@ -24,9 +24,15 @@ export const MongoTimeoutDefaults = Object.freeze({
 type MongoTimeoutKey = keyof typeof MongoTimeoutDefaults;
 
 /**
+ * Connections the pool keeps open, so a cold start's first burst of calls finds them ready.
+ * Opening one (TLS and auth) takes long enough that a burst on an empty pool waits past waitQueueTimeoutMS.
+ */
+export const MongoMinPoolSizeDefault = 10;
+
+/**
  * Options for a new MongoClient on `url`.
- * A timeout already set in the URL wins over the default.
- * Example: `mongodb://h/db?socketTimeoutMS=5000` keeps 5000 and gets the other two defaults.
+ * A timeout already set in the URL wins over the default. A URL that sets minPoolSize or maxPoolSize keeps its own pool size.
+ * Example: `mongodb://h/db?socketTimeoutMS=5000` keeps 5000 and gets the other two timeouts and minPoolSize 10.
  */
 export function mongoClientOptions(url: string): MongoClientOptions {
 	const inUrl = urlOptionKeys(url);
@@ -35,6 +41,9 @@ export function mongoClientOptions(url: string): MongoClientOptions {
 		if (!inUrl.has(key.toLowerCase()))
 			options[key] = MongoTimeoutDefaults[key];
 	}
+
+	if (!inUrl.has('minpoolsize') && !inUrl.has('maxpoolsize'))
+		options.minPoolSize = MongoMinPoolSizeDefault;
 
 	return options;
 }

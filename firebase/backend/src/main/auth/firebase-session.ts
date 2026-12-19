@@ -197,7 +197,11 @@ export abstract class FirebaseSession<Config>
 		return FirebaseSession.mongoUrlResolver(this.firebaseAppName);
 	}
 
-	private createMongoClient(url: string): MongoClient {
+	/**
+	 * Connects before returning, so the pool starts filling to minPoolSize now: `getMongo` creates the client at boot,
+	 * and the first requests find open connections. A failed connect closes the client; the next call tries again.
+	 */
+	private async createMongoClient(url: string): Promise<MongoClient> {
 		const client = new MongoClient(url, mongoClientOptions(url));
 		const originalDb = client.db.bind(client);
 		client.db = ((name?: string, options?: Parameters<MongoClient['db']>[1]) =>
@@ -206,6 +210,13 @@ export abstract class FirebaseSession<Config>
 		this.watchClient(client);
 		installTransientMongoRejectionGuard(message => this.logError(message));
 		this.logInfo('Creating MongoClient');
+		try {
+			await client.connect();
+		} catch (error: unknown) {
+			void client.close().catch(() => undefined);
+			throw error;
+		}
+
 		return client;
 	}
 

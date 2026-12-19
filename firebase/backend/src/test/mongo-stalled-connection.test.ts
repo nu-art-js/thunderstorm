@@ -9,7 +9,7 @@ import {once} from 'node:events';
 import {createServer, type Server, type Socket} from 'node:net';
 import {BSON, type MongoClient} from 'mongodb';
 import {FirebaseSession} from '../main/auth/firebase-session.js';
-import {mongoClientOptions, MongoTimeoutDefaults} from '../main/mongo/mongo-client-options.js';
+import {MongoMinPoolSizeDefault, mongoClientOptions, MongoTimeoutDefaults} from '../main/mongo/mongo-client-options.js';
 import {handleUnhandledRejection, installTransientMongoRejectionGuard, isTransientMongoError, TransientMongoErrorNames} from '../main/mongo/mongo-transient-rejection.js';
 
 const OP_REPLY = 1;
@@ -33,6 +33,11 @@ class StalledMongo {
 	async start() {
 		await new Promise<void>(resolve => this.server.listen(0, '127.0.0.1', resolve));
 		this.port = (this.server.address() as {port: number}).port;
+	}
+
+	/** Sockets the client holds open to this server: the monitor plus every pooled connection. */
+	openSockets() {
+		return this.sockets.size;
 	}
 
 	async stop() {
@@ -186,6 +191,22 @@ describe('Mongo client — a stalled server', () => {
 		expect(fromUrl.socketTimeoutMS).to.equal(undefined);
 		expect(fromUrl.waitQueueTimeoutMS).to.equal(undefined);
 		expect(fromUrl.serverSelectionTimeoutMS).to.equal(MongoTimeoutDefaults.serverSelectionTimeoutMS);
+	});
+
+	it('keeps minPoolSize connections open, unless the URL sizes the pool itself', () => {
+		expect(mongoClientOptions('mongodb://h/db').minPoolSize).to.equal(MongoMinPoolSizeDefault);
+		expect(mongoClientOptions('mongodb://h/db?maxPoolSize=1').minPoolSize).to.equal(undefined);
+		expect(mongoClientOptions('mongodb://h/db?minpoolsize=2').minPoolSize).to.equal(undefined);
+	});
+
+	it('opens the pool when the client is created, before any call', async () => {
+		await sessionOn('socketTimeoutMS=500').getMongoClient();
+
+		const deadline = Date.now() + 3_000;
+		while (mongo.openSockets() <= MongoMinPoolSizeDefault && Date.now() < deadline)
+			await new Promise(resolve => setTimeout(resolve, 20));
+
+		expect(mongo.openSockets()).to.be.greaterThan(MongoMinPoolSizeDefault, 'the monitor plus minPoolSize pooled connections');
 	});
 
 	it('fails a call whose reply never comes within socketTimeoutMS', async () => {
