@@ -206,10 +206,11 @@ export abstract class FirebaseSession<Config>
 	}
 
 	/**
-	 * Connects before returning, so the pool starts filling to minPoolSize now: `getMongo` creates the client at boot,
-	 * and the first requests find open connections. A failed connect closes the topology (the driver does it); the next call tries again.
+	 * Does not call `client.connect()`: with credentials it checks out a connection under waitQueueTimeoutMS, and on a cold
+	 * container that checkout times out and the driver closes the topology. The first call connects without that checkout;
+	 * the boot's ensureIndices makes that call, so the pool fills to minPoolSize during boot.
 	 */
-	private async createMongoClient(url: string): Promise<MongoClient> {
+	private createMongoClient(url: string): MongoClient {
 		const client = new MongoClient(url, mongoClientOptions(url, FirebaseSession.mongoClientSettingsResolver?.(this.firebaseAppName)));
 		const originalDb = client.db.bind(client);
 		client.db = ((name?: string, options?: Parameters<MongoClient['db']>[1]) =>
@@ -218,7 +219,6 @@ export abstract class FirebaseSession<Config>
 		this.watchClient(client);
 		installTransientMongoRejectionGuard(message => this.logError(message));
 		this.logInfo('Creating MongoClient');
-		await client.connect();
 		return client;
 	}
 

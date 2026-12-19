@@ -217,14 +217,18 @@ describe('Mongo client — a stalled server', () => {
 		expect(() => mongoClientOptions('mongodb://h/db', {minPoolSize: -1})).to.throw('minPoolSize: must be a whole number of at least 0, got -1');
 	});
 
-	it('opens the pool when the client is created, before any call', async () => {
-		await sessionOn('socketTimeoutMS=500').getMongoClient();
+	it('does not connect when the client is created, and fills the pool to minPoolSize on the first call', async () => {
+		const client = await sessionOn('socketTimeoutMS=500').getMongoClient();
+		await new Promise(resolve => setTimeout(resolve, 100));
+		expect(mongo.openSockets()).to.equal(0, 'no client.connect(): its checkout under waitQueueTimeoutMS closes the topology on a cold start');
 
+		const firstCall = findOne(client).catch((error: Error) => error);
 		const deadline = Date.now() + 3_000;
 		while (mongo.openSockets() <= MongoMinPoolSizeDefault && Date.now() < deadline)
 			await new Promise(resolve => setTimeout(resolve, 20));
 
 		expect(mongo.openSockets()).to.be.greaterThan(MongoMinPoolSizeDefault, 'the monitor plus minPoolSize pooled connections');
+		await firstCall;
 	});
 
 	it('fails a call whose reply never comes within socketTimeoutMS', async () => {
