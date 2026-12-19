@@ -11,8 +11,9 @@ import {expect, test} from '@playwright/test';
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), '../../../dist-test');
 
-test('dev tools lists registered actions, keeps the last selection, and follows the theme', async ({page}) => {
+test('dev tools lists registered actions, keeps the last selection, and follows the theme', async ({page, context}) => {
 	mkdirSync(dist, {recursive: true});
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await page.setViewportSize({width: 1280, height: 900});
 	await page.goto('/src/test/dev-tools/index.html');
 	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
@@ -24,6 +25,7 @@ test('dev tools lists registered actions, keeps the last selection, and follows 
 	await expect(page.getByRole('region', {name: 'Setup project'}).getByText('Not run on this environment')).toBeVisible();
 	await expect(actions.getByRole('button', {name: /Setup project/})).toContainText('Not run here');
 	await expect(actions.getByRole('button', {name: /Knowledge access restamp/})).toBeVisible();
+	await expect(page.getByRole('region', {name: 'Setup project'}).getByRole('button', {name: 'Copy Setup project'})).toBeVisible();
 	await expect(page.getByRole('region', {name: 'Setup project'}).getByRole('button', {name: 'Run all'})).toBeEnabled();
 	await page.screenshot({path: resolve(dist, '00-dev-tools-light.png'), fullPage: true});
 
@@ -44,18 +46,26 @@ test('dev tools lists registered actions, keeps the last selection, and follows 
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByLabel('Type Knowledge access restamp to confirm')).toBeVisible();
 	await expect(dialog.getByRole('button', {name: 'Run 1 step'})).toBeDisabled();
-	await dialog.getByLabel('Type Knowledge access restamp to confirm').fill('Knowledge access restamp');
+	await expect(dialog.getByRole('button', {name: 'Copy Knowledge access restamp'})).toBeVisible();
+	await page.screenshot({path: resolve(dist, '03-confirm-copy-step.png'), fullPage: true});
+
+	await dialog.getByRole('button', {name: 'Copy Knowledge access restamp'}).click();
+	await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Knowledge access restamp');
+	const confirmInput = dialog.getByLabel('Type Knowledge access restamp to confirm');
+	await confirmInput.focus();
+	await page.keyboard.press('ControlOrMeta+V');
+	await expect(confirmInput).toHaveValue('Knowledge access restamp');
 	await expect(dialog.getByRole('button', {name: 'Run 1 step'})).toBeEnabled();
-	await page.screenshot({path: resolve(dist, '03-dev-tools-confirm-typed.png'), fullPage: true});
+	await page.screenshot({path: resolve(dist, '04-dev-tools-confirm-typed.png'), fullPage: true});
 
 	await dialog.getByRole('button', {name: 'Run 1 step'}).click();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
-	await page.screenshot({path: resolve(dist, '04-dev-tools-run-log.png'), fullPage: true});
+	await page.screenshot({path: resolve(dist, '05-dev-tools-run-log.png'), fullPage: true});
 
 	await page.evaluate(() => {
 		document.documentElement.dataset.theme = 'dark';
 	});
-	await page.screenshot({path: resolve(dist, '05-dev-tools-dark.png'), fullPage: true});
+	await page.screenshot({path: resolve(dist, '06-dev-tools-dark.png'), fullPage: true});
 
 	await page.getByRole('region', {name: 'Actions'}).getByRole('button', {name: /Knowledge forest 2026-11/}).click();
 	const oneOff = page.getByRole('region', {name: 'Knowledge forest 2026-11'});
@@ -72,13 +82,13 @@ test('dev tools lists registered actions, keeps the last selection, and follows 
 		return style.whiteSpace === 'normal' && lines > 1.4 && el.scrollWidth <= el.clientWidth + 1;
 	});
 	expect(wrapped).toBe(true);
-	await page.screenshot({path: resolve(dist, '06-one-off-description-wraps.png'), fullPage: true});
+	await page.screenshot({path: resolve(dist, '07-one-off-description-wraps.png'), fullPage: true});
 
 	await page.goto('/src/test/dev-tools-empty/index.html');
 	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
 	await expect(page.getByRole('region', {name: 'Actions'}).getByText('No actions are registered.')).toBeVisible();
 	await expect(page.getByText('The catalog is empty.')).toBeVisible();
-	await page.screenshot({path: resolve(dist, '07-dev-tools-empty.png'), fullPage: true});
+	await page.screenshot({path: resolve(dist, '08-dev-tools-empty.png'), fullPage: true});
 });
 
 test('a running flow shows the doing step after refresh, and confirm lists destructive steps', async ({page}) => {

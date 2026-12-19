@@ -145,6 +145,7 @@ export function DevToolsFlowDetail(props: Props) {
 									<div className="dev-tools__step-text">
 										<div className="dev-tools__step-line">
 											<span className="dev-tools__step-name">{stepName}</span>
+											<CopyStepName name={stepName}/>
 											{tags.map(tag => <span key={tag} className="dev-tools__share">{tag}</span>)}
 										</div>
 										{declared?.description && <p className="dev-tools__step-desc">{declared.description}</p>}
@@ -358,6 +359,7 @@ function ConfirmRun(props: {
 						{props.steps.map(step => (
 							<li key={step.name}>
 								<span className="dev-tools__confirm-step-name">{step.name}</span>
+								<CopyStepName name={step.name} onCopied={() => input.current?.focus()}/>
 								{step.destructive && (
 									<span className="dev-tools__confirm-removes">
 										<WarningGlyph/>
@@ -390,6 +392,35 @@ function ConfirmRun(props: {
 				</div>
 			</div>
 		</div>
+	);
+}
+
+function CopyStepName(props: {name: string; onCopied?: () => void}) {
+	const [copied, setCopied] = useState(false);
+	const timer = useRef<number | undefined>(undefined);
+	useEffect(() => () => window.clearTimeout(timer.current), []);
+
+	return (
+		<button
+			type="button"
+			className={copied ? 'dev-tools__icon-button dev-tools__copy--done' : 'dev-tools__icon-button'}
+			aria-label={copied ? `Copied ${props.name}` : `Copy ${props.name}`}
+			title={copied ? 'Copied' : 'Copy'}
+			onClick={async event => {
+				event.stopPropagation();
+				try {
+					await navigator.clipboard.writeText(props.name);
+				} catch {
+					return;
+				}
+				setCopied(true);
+				window.clearTimeout(timer.current);
+				timer.current = window.setTimeout(() => setCopied(false), 1500);
+				props.onCopied?.();
+			}}
+		>
+			<span className="dev-tools__copy-glyph" aria-hidden="true"/>
+		</button>
 	);
 }
 

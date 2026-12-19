@@ -586,13 +586,25 @@
   &__step-line {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 8px;
+    align-items: center;
+    gap: var(--space-sm);
   }
 
   &__step-name {
     min-width: 0;
     color: var(--color-text-primary);
+  }
+
+  &__copy-glyph {
+    width: 50%;
+    height: 50%;
+    background: currentColor;
+    mask: url('../../../../../ts-styles/src/main/icons/svgs/icon__copy.svg') center / contain no-repeat;
+    -webkit-mask: url('../../../../../ts-styles/src/main/icons/svgs/icon__copy.svg') center / contain no-repeat;
+  }
+
+  &__copy--done {
+    color: var(--color-state-success);
   }
 
   &__step-desc {
