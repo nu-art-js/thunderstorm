@@ -29,7 +29,7 @@ import {qualifyTestMongoDbName} from '../mongo/test-isolation.js';
 import {FirebaseConfig} from '@nu-art/firebase-shared';
 import {MongoClient} from 'mongodb';
 import {LazyMongoConnection} from '../LazyMongoConnection.js';
-import {mongoClientOptions} from '../mongo/mongo-client-options.js';
+import {mongoClientOptions, type MongoClientSettings} from '../mongo/mongo-client-options.js';
 import {installTransientMongoRejectionGuard} from '../mongo/mongo-transient-rejection.js';
 
 
@@ -50,6 +50,7 @@ export type Firebase_UserCredential = {
  * An abstract class that serves as a base for Firebase session classes.
  */
 export type MongoUrlResolver = (authKey?: string) => string | Promise<string>;
+export type MongoClientSettingsResolver = (authKey?: string) => MongoClientSettings | undefined;
 
 export abstract class FirebaseSession<Config>
 	extends Logger {
@@ -58,6 +59,13 @@ export abstract class FirebaseSession<Config>
 
 	static setMongoUrlResolver(resolver: MongoUrlResolver) {
 		FirebaseSession.mongoUrlResolver = resolver;
+	}
+
+	private static mongoClientSettingsResolver?: MongoClientSettingsResolver;
+
+	/** Where a new client reads its timeouts and minPoolSize (the RTDB `mongo.client` config). Unset → the code defaults. */
+	static setMongoClientSettingsResolver(resolver: MongoClientSettingsResolver) {
+		FirebaseSession.mongoClientSettingsResolver = resolver;
 	}
 
 	app!: App;
@@ -199,10 +207,10 @@ export abstract class FirebaseSession<Config>
 
 	/**
 	 * Connects before returning, so the pool starts filling to minPoolSize now: `getMongo` creates the client at boot,
-	 * and the first requests find open connections. A failed connect closes the client; the next call tries again.
+	 * and the first requests find open connections. A failed connect closes the topology (the driver does it); the next call tries again.
 	 */
 	private async createMongoClient(url: string): Promise<MongoClient> {
-		const client = new MongoClient(url, mongoClientOptions(url));
+		const client = new MongoClient(url, mongoClientOptions(url, FirebaseSession.mongoClientSettingsResolver?.(this.firebaseAppName)));
 		const originalDb = client.db.bind(client);
 		client.db = ((name?: string, options?: Parameters<MongoClient['db']>[1]) =>
 			originalDb(qualifyTestMongoDbName(name ?? 'test'), options)) as MongoClient['db'];
@@ -210,13 +218,7 @@ export abstract class FirebaseSession<Config>
 		this.watchClient(client);
 		installTransientMongoRejectionGuard(message => this.logError(message));
 		this.logInfo('Creating MongoClient');
-		try {
-			await client.connect();
-		} catch (error: unknown) {
-			void client.close().catch(() => undefined);
-			throw error;
-		}
-
+		await client.connect();
 		return client;
 	}
 

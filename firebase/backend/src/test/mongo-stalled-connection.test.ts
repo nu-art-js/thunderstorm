@@ -199,6 +199,24 @@ describe('Mongo client — a stalled server', () => {
 		expect(mongoClientOptions('mongodb://h/db?minpoolsize=2').minPoolSize).to.equal(undefined);
 	});
 
+	it('takes timeouts and minPoolSize from the config over the defaults, and the URL over the config', () => {
+		const fromConfig = mongoClientOptions('mongodb://h/db', {serverSelectionTimeoutMS: 45_000, minPoolSize: 3});
+		expect(fromConfig.serverSelectionTimeoutMS).to.equal(45_000);
+		expect(fromConfig.minPoolSize).to.equal(3);
+		expect(fromConfig.waitQueueTimeoutMS).to.equal(MongoTimeoutDefaults.waitQueueTimeoutMS);
+
+		const urlWins = mongoClientOptions('mongodb://h/db?serverSelectionTimeoutMS=5000&maxPoolSize=2', {serverSelectionTimeoutMS: 45_000, minPoolSize: 3});
+		expect(urlWins.serverSelectionTimeoutMS).to.equal(undefined, 'the driver reads it from the URL');
+		expect(urlWins.minPoolSize).to.equal(undefined, 'the URL sizes the pool');
+	});
+
+	it('refuses a config field it does not know, and a value that is not a whole number of at least 0', () => {
+		expect(() => mongoClientOptions('mongodb://h/db', {minPoolSise: 3} as never)).to.throw('Invalid mongo.client config — minPoolSise: unknown setting');
+		expect(() => mongoClientOptions('mongodb://h/db', {socketTimeoutMS: '60000'} as never))
+			.to.throw('Invalid mongo.client config — socketTimeoutMS: must be a whole number of at least 0, got "60000"');
+		expect(() => mongoClientOptions('mongodb://h/db', {minPoolSize: -1})).to.throw('minPoolSize: must be a whole number of at least 0, got -1');
+	});
+
 	it('opens the pool when the client is created, before any call', async () => {
 		await sessionOn('socketTimeoutMS=500').getMongoClient();
 
