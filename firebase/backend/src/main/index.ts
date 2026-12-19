@@ -28,6 +28,7 @@ export * from './mongo/MongoCollection.js';
 export * from './mongo/MongoInterface.js';
 export * from './mongo/MongoWrapperBE.js';
 export * from './mongo/mongo-client-options.js';
+export * from './mongo/mongo-transient-rejection.js';
 export {ENV_TEST_ISOLATION_ID, qualifyTestMongoDbName} from './mongo/test-isolation.js';
 export * from './mongo/upgrade-write.js';
 

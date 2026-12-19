@@ -10,6 +10,7 @@ import {createServer, type Server, type Socket} from 'node:net';
 import {BSON, type MongoClient} from 'mongodb';
 import {FirebaseSession} from '../main/auth/firebase-session.js';
 import {mongoClientOptions, MongoTimeoutDefaults} from '../main/mongo/mongo-client-options.js';
+import {handleUnhandledRejection, installTransientMongoRejectionGuard, isTransientMongoError, TransientMongoErrorNames} from '../main/mongo/mongo-transient-rejection.js';
 
 const OP_REPLY = 1;
 const OP_QUERY = 2004;
@@ -196,9 +197,9 @@ describe('Mongo client — a stalled server', () => {
 		expect(ms).to.be.lessThan(3_000);
 	});
 
-	it('fails a call that waits for a stalled pool within waitQueueTimeoutMS, and the next call opens a new client', async () => {
-		const stalled = sessionOn('maxPoolSize=1&waitQueueTimeoutMS=300&socketTimeoutMS=10000');
-		const first = await stalled.getMongoClient();
+	it('fails a call that waits for a busy pool within waitQueueTimeoutMS, and keeps the client', async () => {
+		const busy = sessionOn('maxPoolSize=1&waitQueueTimeoutMS=300&socketTimeoutMS=1500');
+		const first = await busy.getMongoClient();
 		const checkedOut = once(first, 'connectionCheckedOut');
 		const holdsTheOnlyConnection = findOne(first).catch((error: Error) => error);
 		await checkedOut;
@@ -208,8 +209,40 @@ describe('Mongo client — a stalled server', () => {
 		expect(ms).to.be.lessThan(3_000);
 
 		await new Promise(resolve => setImmediate(resolve));
-		const next = await stalled.getMongoClient();
-		expect(next).to.not.equal(first);
-		expect(await holdsTheOnlyConnection).to.be.instanceOf(Error, 'the stalled call ends when its client is dropped');
+		expect(await busy.getMongoClient()).to.equal(first, 'a checkout timeout does not replace the client');
+		const held = await holdsTheOnlyConnection;
+		expect(held).to.be.instanceOf(Error);
+		expect((held as Error).name).to.equal('MongoNetworkTimeoutError', 'the call on the stalled connection ends at socketTimeoutMS');
+	});
+});
+
+describe('Mongo — an unhandled transient rejection', () => {
+	const named = (name: string) => Object.assign(new Error(name), {name});
+
+	it('treats a Mongo timeout as transient and anything else as not', () => {
+		for (const name of TransientMongoErrorNames)
+			expect(isTransientMongoError(named(name)), name).to.equal(true);
+
+		expect(isTransientMongoError(named('MongoServerError'))).to.equal(false);
+		expect(isTransientMongoError(new TypeError('x'))).to.equal(false);
+		expect(isTransientMongoError('MongoWaitQueueTimeoutError')).to.equal(false);
+	});
+
+	it('logs an unhandled Mongo timeout, and throws any other reason', () => {
+		const logged: string[] = [];
+		handleUnhandledRejection(named('MongoWaitQueueTimeoutError'), message => logged.push(message));
+		expect(logged).to.have.length(1);
+		expect(logged[0]).to.include('MongoWaitQueueTimeoutError');
+
+		const other = new TypeError('broken');
+		expect(() => handleUnhandledRejection(other, message => logged.push(message))).to.throw(other);
+		expect(logged).to.have.length(1);
+	});
+
+	it('installs the guard once, when the first client is created', () => {
+		const before = process.listenerCount('unhandledRejection');
+		installTransientMongoRejectionGuard(() => undefined);
+		installTransientMongoRejectionGuard(() => undefined);
+		expect(process.listenerCount('unhandledRejection')).to.equal(before, 'the earlier tests created a client, which installed it');
 	});
 });

@@ -30,6 +30,7 @@ import {FirebaseConfig} from '@nu-art/firebase-shared';
 import {MongoClient} from 'mongodb';
 import {LazyMongoConnection} from '../LazyMongoConnection.js';
 import {mongoClientOptions} from '../mongo/mongo-client-options.js';
+import {installTransientMongoRejectionGuard} from '../mongo/mongo-transient-rejection.js';
 
 
 /**
@@ -203,11 +204,12 @@ export abstract class FirebaseSession<Config>
 			originalDb(qualifyTestMongoDbName(name ?? 'test'), options)) as MongoClient['db'];
 		this.mongoLazy?.remember(client);
 		this.watchClient(client);
+		installTransientMongoRejectionGuard(message => this.logError(message));
 		this.logInfo('Creating MongoClient');
 		return client;
 	}
 
-	/** `close`, `error`, `topologyClosed`, a stale primary, and a pool that stays full all mean this client is done. */
+	/** `close`, `error`, `topologyClosed`, and a stale primary mean this client is done. */
 	private onMongoLost(client: MongoClient): void {
 		const cached = this.mongoClient === client;
 		const opened = this.mongoLazy?.current() === client;
@@ -306,12 +308,10 @@ export abstract class FirebaseSession<Config>
 				this.logDebug(`MongoDB connection closed: ${event.address} connId=${event.connectionId} reason=${event.reason}`);
 			});
 
+			// A checkout timeout fails only the waiting call. The client stays: on a cold start the pool is still opening
+			// connections, and a fresh client would start that from zero. A connection that is truly stalled ends at socketTimeoutMS.
 			client.on('connectionCheckOutFailed', (event) => {
 				this.logError(`MongoDB CONNECTION CHECKOUT FAILED: ${event.address} reason=${event.reason}`);
-				// Every pooled connection stayed busy past waitQueueTimeoutMS: they are stalled. A fresh client gets a fresh pool.
-				// Dropped after the driver fails the waiting call, so that call reports the timeout and not a closed client.
-				if (event.reason === 'timeout')
-					setImmediate(() => this.onMongoLost(client));
 			});
 	}
 
