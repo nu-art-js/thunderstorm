@@ -301,7 +301,7 @@ export function flowDetailStatus(action: DevToolsAction, run: DevToolsRun | unde
 
 export function chipWord(status: DevToolsRunStep['status']): string {
 	if (status === 'doing')
-		return 'Doing';
+		return 'In Progress';
 
 	if (status === 'done')
 		return 'Done';
@@ -309,7 +309,7 @@ export function chipWord(status: DevToolsRunStep['status']): string {
 	if (status === 'failed')
 		return 'Failed';
 
-	return 'Waiting';
+	return 'Idle';
 }
 
 /**

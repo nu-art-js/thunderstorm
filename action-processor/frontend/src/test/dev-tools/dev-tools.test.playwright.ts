@@ -87,7 +87,7 @@ test('a running flow shows the doing step after refresh, and confirm lists destr
 	await page.goto('/src/test/dev-tools-flow/index.html');
 	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
 	const prepare = page.getByRole('region', {name: 'Prepare a project'});
-	await expect(prepare.getByText('Doing')).toBeVisible();
+	await expect(prepare.getByText('In Progress')).toBeVisible();
 	await expect(prepare.getByText('Set permissions', {exact: true})).toBeVisible();
 	await expect(prepare.getByText('Running · step 2 of 3')).toBeVisible();
 	const actions = page.getByRole('region', {name: 'Actions'});
@@ -100,7 +100,7 @@ test('a running flow shows the doing step after refresh, and confirm lists destr
 
 	await page.reload();
 	await page.waitForFunction(() => (window as unknown as {TestReady?: boolean}).TestReady === true);
-	await expect(page.getByRole('region', {name: 'Prepare a project'}).getByText('Doing')).toBeVisible();
+	await expect(page.getByRole('region', {name: 'Prepare a project'}).getByText('In Progress')).toBeVisible();
 	await page.screenshot({path: resolve(dist, '01-running-after-refresh.png'), fullPage: true});
 
 	await expect(actions.getByRole('button', {name: /Create ACL group/})).toHaveCount(0);
@@ -167,12 +167,12 @@ test('the tab that starts a flow shows the doing step while the request is still
 	await expect(seed.getByRole('button', {name: 'Run all'})).toBeEnabled({timeout: 4000});
 	await seed.getByRole('button', {name: 'Run all'}).click();
 	await expect(seed.getByRole('button', {name: 'Run all'})).toBeDisabled();
-	await expect(seed.getByText('Doing')).toHaveCount(0);
+	await expect(seed.getByText('In Progress')).toHaveCount(0);
 	await page.screenshot({path: resolve(dist, '04-run-disabled-while-request-open.png'), fullPage: true});
 	await page.evaluate(() => {
 		(window as unknown as {TestPublishRun?: () => void}).TestPublishRun?.();
 	});
-	await expect(seed.getByText('Doing')).toBeVisible();
+	await expect(seed.getByText('In Progress')).toBeVisible();
 	await expect(seed.getByText('Running · step 1 of 1')).toBeVisible();
 	await expect(seed.getByRole('button', {name: 'Run all'})).toBeDisabled();
 	await page.screenshot({path: resolve(dist, '05-flow-progress-while-request-open.png'), fullPage: true});
