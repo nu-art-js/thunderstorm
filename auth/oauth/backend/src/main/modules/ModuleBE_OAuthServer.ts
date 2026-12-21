@@ -28,6 +28,8 @@ type Config = {
 	refreshTokenTtlMs: number;
 	authorizationCodeTtlMs: number;
 	signingAlgorithm: 'RS256' | 'ES256';
+	/** RFC 8414 `scopes_supported`. Empty while this AS does not use OAuth scopes as an ACL. */
+	scopesSupported: string[];
 };
 
 const DefaultConfig: Config = {
@@ -37,6 +39,7 @@ const DefaultConfig: Config = {
 	refreshTokenTtlMs: 86_400_000 * 30,
 	authorizationCodeTtlMs: 600_000,
 	signingAlgorithm: 'RS256',
+	scopesSupported: [],
 };
 
 /** API origin the client used. Host wins over the configured API origin so a sandbox cannot advertise stable. */
@@ -200,7 +203,7 @@ export class ModuleBE_OAuthServer_Class
 			registration_endpoint: `${baseUrl}/oauth/register`,
 			jwks_uri: `${baseUrl}/oauth/jwks`,
 			revocation_endpoint: `${baseUrl}/oauth/revoke`,
-			scopes_supported: await this.getAllSupportedScopes(),
+			scopes_supported: [...this.config.scopesSupported],
 			response_types_supported: ['code'],
 			grant_types_supported: ['authorization_code', 'refresh_token'],
 			code_challenge_methods_supported: ['S256'],
@@ -420,7 +423,7 @@ export class ModuleBE_OAuthServer_Class
 		const clientSecret = authMethod !== 'none' ? randomUUID() : undefined;
 		const grantTypes = body.grant_types ?? ['authorization_code'];
 		const responseTypes = body.response_types ?? ['code'];
-		const allowedScopes = body.scope?.split(' ') ?? await this.getAllSupportedScopes();
+		const allowedScopes = body.scope?.split(' ').filter(Boolean) ?? [];
 
 		const client = await ModuleBE_OAuthClientDB.create.item({
 			clientId,
@@ -714,16 +717,6 @@ export class ModuleBE_OAuthServer_Class
 		});
 
 		return refreshToken;
-	}
-
-	private async getAllSupportedScopes(): Promise<string[]> {
-		const clients = await ModuleBE_OAuthClientDB.query.custom({where: {}});
-		const scopes = new Set<string>();
-		for (const client of clients) {
-			for (const scope of client.allowedScopes)
-				scopes.add(scope);
-		}
-		return Array.from(scopes);
 	}
 
 	/** Earlier of the approval token's end and the binder's end for this login. */
