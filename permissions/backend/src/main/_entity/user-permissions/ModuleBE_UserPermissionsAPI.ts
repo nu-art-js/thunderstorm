@@ -8,9 +8,10 @@ import {
 	DBDef_UserPermissions,
 	Response_MyPermissions,
 } from '@nu-art/permissions-shared';
-import {MemKey_UserScopePermissions} from '@nu-art/permissions-backend';
-import {ModuleBE_UserPermissionsDB} from './ModuleBE_UserPermissionsDB.js';
 import {SessionKey_Account_BE} from '@nu-art/user-account-backend';
+
+import {MemKey_UserScopePermissions} from '../../consts.js';
+import {ModuleBE_UserPermissionsDB} from './ModuleBE_UserPermissionsDB.js';
 
 class ModuleBE_UserPermissionsAPI_Class
 	extends ModuleBE_BaseApi_Class<DatabaseDef_UserPermissions> {
