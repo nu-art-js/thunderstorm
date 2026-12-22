@@ -8,6 +8,7 @@ import {
 	DBDef_UserPermissions,
 	Response_MyPermissions,
 } from '@nu-art/permissions-shared';
+import {MemKey_UserScopePermissions} from '@nu-art/permissions-backend';
 import {ModuleBE_UserPermissionsDB} from './ModuleBE_UserPermissionsDB.js';
 import {SessionKey_Account_BE} from '@nu-art/user-account-backend';
 
@@ -23,6 +24,10 @@ class ModuleBE_UserPermissionsAPI_Class
 
 	@ApiHandler(ApiDef_UserPermissions.getMyPermissions)
 	async getMyPermissions(_params: QueryParams): Promise<Response_MyPermissions> {
+		const materialized = MemKey_UserScopePermissions.peak();
+		if (materialized)
+			return {scopeEntries: materialized};
+
 		const account = SessionKey_Account_BE.get();
 		const permissionsId = stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(account._id);
 		// Consented unmanipulated read: a caller reading their own permissions must not be
