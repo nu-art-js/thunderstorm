@@ -17,6 +17,7 @@
  */
 
 import {composeUrl, ImplementationMissingException, merge, TypedMap} from '@nu-art/ts-common';
+import type {MongoClientSettings} from './mongo/mongo-client-options.js';
 
 
 export type FirestoreMongoConfig = {
@@ -30,6 +31,8 @@ export type MongoConnectionConfig = {
 	mongoUrlSecret?: string;
 	firestoreMongo?: FirestoreMongoConfig;
 	params?: TypedMap<string | number>;
+	/** Timeouts and minPoolSize for the client. A field left out keeps the code default; a value in the URL wins. */
+	client?: MongoClientSettings;
 };
 
 export type MongoSecretResolver = (secret: string) => Promise<string>;

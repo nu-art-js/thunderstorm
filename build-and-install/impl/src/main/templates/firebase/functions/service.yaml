@@ -23,6 +23,7 @@ spec:
         autoscaling.knative.dev/minScale: '{{MIN_INSTANCES}}'
         run.googleapis.com/startup-cpu-boost: 'true'
         cloudfunctions.googleapis.com/trigger-type: {{TRIGGER_TYPE}}
+{{VPC_ANNOTATIONS}}
     spec:
       containerConcurrency: {{CONCURRENCY}}
       timeoutSeconds: {{TIMEOUT}}

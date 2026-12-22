@@ -6,6 +6,7 @@
 
 import {_logger_getPrefix, LogClient} from './LogClient.js';
 import {LogLevel, LogParam} from './types.js';
+import {_logger_logObject} from './utils.js';
 
 /**
  * Structure for log entries sent to remote endpoints.
@@ -28,7 +29,7 @@ export type LogToStream = {
  * Abstract base class for log clients that proxy logs to remote endpoints.
  *
  * Buffers log messages and sends them in batches to reduce network overhead.
- * Automatically intercepts `console.error` calls and includes them in the log stream.
+ * Lines that BeLogged captured from the console are kept only at Error. Logger lines are unchanged.
  *
  * Features:
  * - Batched sending (flushes when buffer reaches maxBuffers or after timeout)
@@ -46,8 +47,6 @@ export abstract class LogClient_ConsoleProxy
 	private readonly maxBuffers: number = 50;
 	/** Interval handle for periodic log flushing */
 	private flushInterval?: NodeJS.Timeout;
-	/** Original console.error function (saved before interception) */
-	private readonly originalConsoleError!: any;
 	/** Flag indicating if a send request is currently in progress */
 	private activeRequest: boolean;
 	/** Timeout handle for error log flushing */
@@ -62,35 +61,21 @@ export abstract class LogClient_ConsoleProxy
 	/**
 	 * Creates a new console proxy log client.
 	 *
-	 * Sets up console.error interception and debounced flushing.
+	 * Sets up debounced flushing. Console capture is owned by BeLogged.
 	 */
 	constructor() {
 		super();
 		this.buffers = [];
 		this.activeRequest = false;
-
-		// pipe console.error to this log client
 	}
 
 	/**
-	 * Initializes the log client by intercepting console.error and setting up flushing.
+	 * Initializes the log client and sets up flushing.
 	 *
-	 * Intercepts all `console.error` calls and routes them through this log client.
-	 * Sets up periodic flushing via setInterval (every 2 minutes).
+	 * Sets up periodic flushing via setInterval (every 60 seconds).
 	 */
 	init() {
 		super.init();
-
-		// Guard against multiple initializations - only save original if not already saved
-		if (!this.originalConsoleError) {
-			// @ts-ignore
-			this['originalConsoleError'] = console.error;
-		}
-
-		console.error = (...args: any[]) => {
-			this.originalConsoleError(...args);
-			this.logMessage.bind(this)(LogLevel.Error, false, `${new Date().toISOString()} ${_logger_getPrefix(LogLevel.Error)} unhandled error`, args);
-		};
 
 		// Only set up interval if not already set
 		if (!this.flushInterval) {
@@ -100,6 +85,18 @@ export abstract class LogClient_ConsoleProxy
 					await this.flushLogs();
 			}, 60 * 1000);
 		}
+	}
+
+	public override log(tag: string, level: LogLevel, bold: boolean, toLog: LogParam[], fromConsole = false): void {
+		if (fromConsole && level !== LogLevel.Error)
+			return;
+
+		if (fromConsole) {
+			this.logMessage(level, false, `${new Date().toISOString()} ${_logger_getPrefix(level)} unhandled error`, toLog);
+			return;
+		}
+
+		super.log(tag, level, bold, toLog);
 	}
 
 	/**
@@ -124,7 +121,7 @@ export abstract class LogClient_ConsoleProxy
 
 				let logContent = '';
 				if (typeof param === 'object')
-					logContent = JSON.stringify(param as object);
+					logContent = _logger_logObject(param);
 				else
 					logContent = param.toString();
 
@@ -185,9 +182,9 @@ export abstract class LogClient_ConsoleProxy
 				return;
 			} catch (error) {
 				if (attempt === retries) {
-					this.originalConsoleError('Failed to send logs after multiple attempts', error);
+					this.writeToConsole('error', 'Failed to send logs after multiple attempts', error);
 				} else {
-					console.warn(`Retrying to send logs, attempt ${attempt} failed`, error);
+					this.writeToConsole('warn', `Retrying to send logs, attempt ${attempt} failed`, error);
 					await new Promise(resolve => setTimeout(resolve, 1000)); // add a bit of delay between retries
 				}
 			}
@@ -204,8 +201,7 @@ export abstract class LogClient_ConsoleProxy
 	/**
 	 * Stops the log client and performs cleanup.
 	 *
-	 * Clears any pending error log timeouts and flush intervals, restores the original
-	 * console.error function, and calls the parent stop() method.
+	 * Clears any pending error log timeouts and flush intervals, and calls the parent stop() method.
 	 */
 	stop() {
 		if (this.errorLogTimeout) {
@@ -216,10 +212,6 @@ export abstract class LogClient_ConsoleProxy
 		if (this.flushInterval) {
 			clearInterval(this.flushInterval);
 			this.flushInterval = undefined;
-		}
-
-		if (this.originalConsoleError) {
-			console.error = this.originalConsoleError;
 		}
 
 		super.stop();

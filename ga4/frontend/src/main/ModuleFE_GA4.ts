@@ -79,6 +79,8 @@ export class ModuleFE_GA4_Class
 	event = (name: string, params?: Record<string, unknown>): boolean => this.controller?.event(name, params) ?? false;
 	pageView = (params?: { page_path?: string; page_title?: string; page_location?: string }): boolean => this.controller?.pageView(params) ?? false;
 	isEnabled = (): boolean => this.controller?.isEnabled() ?? false;
+	/** Blank and whitespace-only ids stay off. Callers cannot read config. */
+	hasMeasurementId = (): boolean => !!this.config.measurementId?.trim();
 
 	private startController(): void {
 		if (!this.config.measurementId) {

@@ -1,12 +1,18 @@
 # @nu-art/turnstile-backend
 
-Fail-closed Cloudflare Turnstile verification. `ModuleBE_Turnstile` verifies tokens (`verify`, `check`) and provides an http API middleware; `ModuleBE_TurnstileSiteverify` is the external-API module that owns the siteverify `ApiDef` and its own `HttpClient`.
+## Purpose
+turnstile adds fail-closed Cloudflare Turnstile bot protection: a verification module and API middleware on the backend, and the widget on the frontend. This package is the backend: `ModuleBE_Turnstile` (`verify`, `check`, `middleware`) and `ModuleBE_TurnstileSiteverify`.
 
-## Config (`ModuleBE_Turnstile`)
+## Install
+Add the package as a dependency in your `__package.json`:
 
-| Field | Default | Meaning |
-|---|---|---|
-| `secretKeySecretName` | `turnstile-secret-key` | Secret Manager secret (JSON string) with the Turnstile secret key |
-| `allowedHostnames` | `[]` | Hostnames a token must have been solved on; empty accepts any |
+```json
+{
+  "dependencies": {
+    "@nu-art/turnstile-backend": "?"
+  }
+}
+```
 
-See `turnstile/.rules/how-to-use.mdc`.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get 3a8703f5fb7983398fd991a93cb1edb2`.

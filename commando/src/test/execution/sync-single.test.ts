@@ -1,7 +1,6 @@
 import {Commando_Basic, CommandoInteractive, SimpleTestCommando} from '../_common.js';
 import {TestCase_CommandoExecution, TestCases_CommandoExecution, TestInput_CommandoBuilder, TestResult_CommandoOutput, Result_Raw} from './cases.js';
 import {runSingleTestCase} from '@nu-art/testalot';
-import {describe} from 'mocha';
 
 let commando: SimpleTestCommando;
 const logs: Result_Raw = {out: [], err: []};

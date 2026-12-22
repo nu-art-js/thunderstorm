@@ -21,7 +21,6 @@ import {
 	__stringify,
 	_keys,
 	BadImplementationException,
-	batchActionParallel,
 	compare,
 	Const_UniqueKeys,
 	currentTimeMillis,
@@ -44,13 +43,15 @@ import {
 	ValidatorTypeResolver,
 } from '@nu-art/ts-common';
 import {Clause_Where, FirestoreQuery} from '@nu-art/firebase-shared';
-import {composeDbObjectUniqueId, _EmptyQuery, maxBatch} from '@nu-art/firebase-shared';
-import {addDeletedToTransaction, drainTransactionPreClose, getActiveTransaction, markTransactionWrite, MemKey_FirestoreTransaction} from './consts.js';
+import {composeDbObjectUniqueId, _EmptyQuery} from '@nu-art/firebase-shared';
+import {addDeletedToTransaction, drainTransactionPreClose, getActiveTransaction, markTransactionWrite, MemKey_FirestoreTransaction, undoWhenTransactionFails, type TransactionWrapper} from './consts.js';
 import {MongoInterface, type MqlCompiledQuery} from './MongoInterface.js';
 import {assertOneTextIndex, compileMongoIndex} from './mongo-index.js';
 import {assertUniqueId, CollectionHooks} from './collection-hooks.js';
 import type {ClientSession, Collection as MongoDriverCollection, Db as MongoDriverDb, Document, UpdateFilter} from 'mongodb';
 import {MemStorage} from '@nu-art/ts-common/mem-storage';
+import {bsonBytes, splitByCommandBytes} from './mongo-command-size.js';
+import {restoreSystemFields, type UpgradeInvalidRow, type UpgradeStoredRow, upgradeValidationView, type UpgradeWriteResult} from './upgrade-write.js';
 
 /** Firestore Mongo and DocumentDB reject getMore inside a transaction. One find must fit one batch. */
 const TxFindPageSize = 100;
@@ -112,6 +113,9 @@ const sameSearchFields = (
 			return false;
 	return true;
 };
+
+/** The `__` keys every row's validator defines. The upgrade validates these and drops the rest. */
+const UpgradeCoreSystemKeys = Object.keys(DB_Object_validator).filter(key => key.startsWith('__'));
 
 const getDbDefValidator = <Proto extends DB_Prototype>(dbDef: Database<Proto>) => {
 	if (typeof dbDef.modifiablePropsValidator === 'object' && typeof dbDef.generatedPropsValidator === 'object')
@@ -401,7 +405,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 	create = Object.freeze({
 		item: async (preDBItem: Proto['uiType']): Promise<Proto['dbType']> => {
 			const dbItem = await this.prepareForCreate(preDBItem);
-			markTransactionWrite();
+			markTransactionWrite(dbItem);
 			this.logDebug(`create.item [${this.dbDef.dbKey}] _id=${dbItem._id}`);
 			const result = await this.mongoCollection.insertOne(dbItem as any, this.sessionOpts());
 			this.logDebug(`create.item [${this.dbDef.dbKey}] acknowledged=${result.acknowledged} insertedId=${result.insertedId}`);
@@ -414,7 +418,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 
 			const dbItems = await Promise.all(preDBItems.map(item => this.prepareForCreate(item)));
 			this.assertNoDuplicatedIds(dbItems, 'create.all');
-			markTransactionWrite();
+			markTransactionWrite(dbItems);
 			await this.mongoCollection.insertMany(dbItems as any[], this.sessionOpts());
 			await this.hooks?.postWriteProcessing?.({updated: dbItems}, 'create');
 			return dbItems;
@@ -437,7 +441,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 				throw new EntityOutdatedException(`Item is outdated: ${this.dbDef.backend.name}/${currDBItem?._id}`);
 
 			const dbItem = await this.prepareForSet(preDBItem as Proto['dbType'], currDBItem, false);
-			markTransactionWrite();
+			markTransactionWrite(dbItem);
 			await this.mongoCollection.replaceOne({_id: dbItem._id} as any, dbItem as any, {upsert: true, ...this.sessionOpts()});
 			await this.hooks?.postWriteProcessing?.({before: currDBItem, updated: dbItem}, 'set');
 			return dbItem;
@@ -446,7 +450,9 @@ export class MongoCollection<Proto extends DB_Prototype>
 			if (this.getSession())
 				return this._setAll(items);
 
-			return this.runTransactionInChunks(items, (chunk) => this._setAll(chunk));
+			return this.runTransactionInChunks(items, (chunk) => this._setAll(chunk), item => bsonBytes({
+				replaceOne: {filter: {_id: (item as {_id?: string})._id}, replacement: item, upsert: true},
+			}));
 		},
 		multi: async (items: (Proto['uiType'] | Proto['dbType'])[]): Promise<Proto['dbType'][]> => {
 			return this._setAll(items);
@@ -454,39 +460,75 @@ export class MongoCollection<Proto extends DB_Prototype>
 	});
 
 	/**
-	 * Persist instances already upgraded by {@link ModuleBE_BaseDB.upgradeCollection}.
-	 * Mirrors FirestoreCollection.upgradeInstances — callable via ts-ignore from db-api.
-	 * Loads existing rows unmanipulated so access filters do not drop docs mid-migrate.
+	 * The collection upgrade's own save. Only ModuleBE_BaseDB.upgradeCollection calls it, through ts-ignore.
+	 * It writes the upgraded rows as they are. No pre-write logic, no access check, no post-write logic runs.
+	 * Each row keeps the `__` fields it was read with, gets the latest `_v` and a new `__updated`, and must validate.
+	 * A row replaces the stored one only while the stored `__updated` is still the one read.
+	 * Example: a user saves row A between the read and this write. A is left alone and returned in `changed`.
 	 */
-	// @ts-ignore — invoked from ModuleBE_BaseDB.upgradeCollection (same pattern as FirestoreCollection)
-	private upgradeInstances = async (items: (Proto['uiType'] | Proto['dbType'])[]): Promise<Proto['dbType'][]> => {
-		if (this.getSession())
-			return this._setAll(items, false, true);
+	// @ts-ignore — invoked from ModuleBE_BaseDB.upgradeCollection only
+	private upgradeInstances = async (items: Proto['dbType'][], storedRows: ReadonlyMap<string, UpgradeStoredRow>): Promise<UpgradeWriteResult<Proto['dbType']>> => {
+		const now = currentTimeMillis();
+		const version = this.getVersion();
+		const invalid: UpgradeInvalidRow[] = [];
+		const ready: {item: Proto['dbType'], readUpdated: number | null}[] = [];
 
-		return this.runTransactionInChunks(items, (chunk) => this._setAll(chunk, false, true));
+		for (const item of items) {
+			const stored = storedRows.get(item._id);
+			if (!stored)
+				throw new MUSTNeverHappenException(`Upgrade row ${item._id} of '${this.dbDef.dbKey}' was not read before the write`);
+
+			restoreSystemFields(item as unknown as Record<string, unknown>, stored);
+			item.__updated = now;
+			item._v = version;
+			try {
+				this.validateItem(upgradeValidationView(item, UpgradeCoreSystemKeys));
+			} catch (e: unknown) {
+				invalid.push({_id: item._id, error: errorText(e)});
+				continue;
+			}
+
+			ready.push({item, readUpdated: stored.__updated ?? null});
+		}
+
+		if (!ready.length)
+			return {written: [], invalid, changed: []};
+
+		this.assertNoDuplicatedIds(ready.map(({item}) => item), 'upgradeInstances');
+		await this.bulkWriteWithinCommandLimit(ready.map(({item, readUpdated}) => ({
+			replaceOne: {
+				filter: {_id: item._id, __updated: readUpdated},
+				replacement: item,
+				upsert: false,
+			},
+		})));
+
+		// A replace that matched nothing leaves the stored stamp. Those rows changed or were deleted after the read.
+		const ids = ready.map(({item}) => item._id);
+		const landed = await this.mongoCollection
+			.find({_id: {$in: ids}, __updated: now} as any, {projection: {_id: 1}, ...this.sessionOpts()})
+			.toArray();
+		const landedIds = new Set(landed.map(row => row._id as string));
+		return {
+			written: ready.map(({item}) => item).filter(item => landedIds.has(item._id)),
+			invalid,
+			changed: ids.filter(id => !landedIds.has(id)),
+		};
 	};
 
-	private _setAll = async (
-		items: (Proto['uiType'] | Proto['dbType'])[],
-		performUpgrade = true,
-		unmanipulatedExisting = false,
-	): Promise<Proto['dbType'][]> => {
+	private _setAll = async (items: (Proto['uiType'] | Proto['dbType'])[]): Promise<Proto['dbType'][]> => {
 		const ids = items.map(item => {
 			(item as any)._id = this.assertUniqueId(item);
 			return (item as any)._id as string;
 		});
-		const existingItems = filterInstances(
-			unmanipulatedExisting
-				? await Promise.all(ids.map(id => this.query.uniqueUnmanipulated(id as Proto['uniqueParam'])))
-				: await this.query.all(ids as Proto['uniqueParam'][]),
-		);
+		const existingItems = filterInstances(await this.query.all(ids as Proto['uniqueParam'][]));
 		const existingMap = new Map(existingItems.map(item => [item._id, item]));
 
 		const preparedItems = await Promise.all(items.map(async (item) => {
 			const existing = existingMap.get((item as any)._id);
 			return !exists(existing)
-				? await this.prepareForCreate(item, performUpgrade)
-				: await this.prepareForSet(item as Proto['dbType'], existing!, performUpgrade);
+				? await this.prepareForCreate(item)
+				: await this.prepareForSet(item as Proto['dbType'], existing!);
 		}));
 
 		this.assertNoDuplicatedIds(preparedItems, 'set.all');
@@ -499,8 +541,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 			}
 		}));
 
-		markTransactionWrite();
-		await this.mongoCollection.bulkWrite(ops as any[], this.sessionOpts());
+		await this.bulkWriteWithinCommandLimit(ops);
 		if (preparedItems.length)
 			await this.hooks?.postWriteProcessing?.({before: existingItems, updated: preparedItems}, 'set');
 
@@ -515,14 +556,14 @@ export class MongoCollection<Proto extends DB_Prototype>
 		if (!updates.length)
 			return [];
 
-		markTransactionWrite();
-		await this.mongoCollection.bulkWrite(updates.map(update => ({
+		const ops = updates.map(update => ({
 			updateOne: {
 				filter: {_id: update._id},
 				update: update.pipeline,
 				upsert: true,
 			},
-		})) as any[], this.sessionOpts());
+		}));
+		await this.bulkWriteWithinCommandLimit(ops);
 		await this.hooks?.postWriteProcessing?.({
 			updated: updates.map(update => ({_id: update._id} as Proto['dbType'])),
 		}, 'update');
@@ -548,7 +589,9 @@ export class MongoCollection<Proto extends DB_Prototype>
 				return [];
 
 			if (!this.getSession())
-				return this.runTransactionInChunks(updates, (chunk) => this._patchAll(chunk));
+				return this.runTransactionInChunks(updates, (chunk) => this._patchAll(chunk), update => bsonBytes({
+					updateOne: {filter: {_id: update._id}, update: update.pipeline, upsert: true},
+				}));
 
 			return this._patchAll(updates);
 		},
@@ -596,7 +639,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 				},
 			} as UpdateFilter<Proto['dbType']>;
 
-			markTransactionWrite();
+			markTransactionWrite(mergedOperators);
 			this.logDebug(`update.item [${this.dbDef.dbKey}] _id=${idStr}`);
 			const updated = await this.mongoCollection.findOneAndUpdate(
 				{_id: idStr} as any,
@@ -824,8 +867,11 @@ export class MongoCollection<Proto extends DB_Prototype>
 		});
 
 		await this.hooks?.canDeleteItems(items);
-		markTransactionWrite();
-		await this.mongoCollection.deleteMany({_id: {$in: ids}} as any, this.sessionOpts());
+		for (const chunk of splitByCommandBytes(ids, id => bsonBytes({_id: id}))) {
+			const filter = {_id: {$in: chunk.items}};
+			markTransactionWrite(filter);
+			await this.mongoCollection.deleteMany(filter as any, this.sessionOpts());
+		}
 		await this.hooks?.postWriteProcessing?.({deleted: items}, 'delete');
 		return items;
 	};
@@ -845,7 +891,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 
 			addDeletedToTransaction({dbKey: this.dbDef.entityName, ids: [dbItem._id]});
 			await this.hooks?.canDeleteItems([dbItem]);
-			markTransactionWrite();
+			markTransactionWrite({_id: idStr});
 			await this.mongoCollection.deleteOne({_id: idStr} as any, this.sessionOpts());
 			await this.hooks?.postWriteProcessing?.({deleted: dbItem}, 'delete');
 			return dbItem;
@@ -857,7 +903,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 		all: async (ids: (Proto['uniqueParam'])[]): Promise<Proto['dbType'][]> => {
 			const idStrs = ids.map(id => typeof id !== 'string' ? this.assertUniqueId(id) : id);
 			if (!this.getSession())
-				return this.runTransactionInChunks(idStrs, (chunk) => this._deleteAll(chunk));
+				return this.runTransactionInChunks(idStrs, (chunk) => this._deleteAll(chunk), id => bsonBytes({_id: id}));
 
 			return this._deleteAll(idStrs);
 		},
@@ -867,7 +913,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 				return (item as any)._id as string;
 			});
 			if (!this.getSession())
-				return this.runTransactionInChunks(ids, (chunk) => this._deleteAll(chunk));
+				return this.runTransactionInChunks(ids, (chunk) => this._deleteAll(chunk), id => bsonBytes({_id: id}));
 
 			return this._deleteAll(ids);
 		},
@@ -878,7 +924,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 			const items = await this.query.custom(query);
 			const ids = filterInstances(items.map(dbObjectToId));
 			if (!this.getSession()) {
-				await this.runTransactionInChunks(ids, (chunk) => this._deleteAll(chunk));
+				await this.runTransactionInChunks(ids, (chunk) => this._deleteAll(chunk), id => bsonBytes({_id: id}));
 				return items;
 			}
 
@@ -887,7 +933,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 		allDocs: async (_docs: any[]): Promise<Proto['dbType'][]> => {
 			const ids = _docs.map((d: any) => d._id || d.ref?.id).filter(Boolean);
 			if (!this.getSession())
-				return this.runTransactionInChunks(ids, (chunk) => this._deleteAll(chunk));
+				return this.runTransactionInChunks(ids, (chunk) => this._deleteAll(chunk), id => bsonBytes({_id: id}));
 
 			return this._deleteAll(ids);
 		},
@@ -903,7 +949,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 			const items = await this._customQuery(query, false);
 			const ids = filterInstances(items.map(dbObjectToId));
 			if (!this.getSession()) {
-				await this.runTransactionInChunks(ids, (chunk) => this._deleteAll(chunk));
+				await this.runTransactionInChunks(ids, (chunk) => this._deleteAll(chunk), id => bsonBytes({_id: id}));
 				return items;
 			}
 
@@ -930,7 +976,7 @@ export class MongoCollection<Proto extends DB_Prototype>
 		},
 		yes: {iam: {sure: {iwant: {todelete: {the: {collection: {
 			delete: async () => {
-				markTransactionWrite();
+				markTransactionWrite({});
 				await this.mongoCollection.deleteMany({}, this.sessionOpts());
 				await this.hooks?.postWriteProcessing?.({deleted: null}, 'delete');
 			}
@@ -948,30 +994,40 @@ export class MongoCollection<Proto extends DB_Prototype>
 		this.logDebug(`TX-START [${tag}]`);
 		try {
 			let result: ReturnType;
-			const wrapper = {
+			const wrapper: TransactionWrapper & {writeCount: number} = {
 				transaction: session,
 				active: true,
 				writeCount: 0,
+				writeBytes: 0,
 				beginTransaction: () => session.startTransaction(),
 			};
 			const parentStorage = MemStorage.getStore();
-			try {
-				await new MemStorage().init(async () => {
-					MemKey_FirestoreTransaction.set(wrapper);
-					result = await processor();
-					await drainTransactionPreClose(wrapper);
-				}, parentStorage);
-			} catch (e) {
+			await undoWhenTransactionFails(wrapper, this, async () => {
+				try {
+					await new MemStorage().init(async () => {
+						MemKey_FirestoreTransaction.set(wrapper);
+						result = await processor();
+						await drainTransactionPreClose(wrapper);
+					}, parentStorage);
+				} catch (e) {
+					wrapper.active = false;
+					if (wrapper.writeCount > 0)
+						await session.abortTransaction();
+
+					throw e;
+				}
+
 				wrapper.active = false;
-				if (wrapper.writeCount > 0)
-					await session.abortTransaction();
-
-				throw e;
-			}
-
-			wrapper.active = false;
-			if (wrapper.writeCount > 0)
-				await session.commitTransaction();
+				if (wrapper.writeCount > 0) {
+					await session.commitTransaction();
+					this.logInfo(JSON.stringify({
+						event: 'mongo/tx-commit',
+						tag,
+						bytes: wrapper.writeBytes,
+						writes: wrapper.writeCount,
+					}));
+				}
+			});
 
 			this.logDebug(`TX-END [${tag}] writes=${wrapper.writeCount}`);
 			return result!;
@@ -980,8 +1036,46 @@ export class MongoCollection<Proto extends DB_Prototype>
 		}
 	};
 
-	runTransactionInChunks = async <T = any, R = any>(items: T[], processor: (chunk: typeof items) => Promise<R[]>, chunkSize: number = maxBatch): Promise<R[]> => {
-		return batchActionParallel(items, chunkSize, (chunk) => this.runTransaction(() => processor(chunk), `chunk(${chunk.length})`));
+	/** Send one bulkWrite per command. A command stays under 16 MB. */
+	private async bulkWriteWithinCommandLimit(ops: readonly object[]): Promise<void> {
+		for (const chunk of splitByCommandBytes(ops, bsonBytes)) {
+			markTransactionWrite(chunk.items);
+			await this.mongoCollection.bulkWrite(chunk.items as any[], this.sessionOpts());
+		}
+	}
+
+	/**
+	 * One session per command. The next session starts when the next item would pass the 16 MB command limit.
+	 * Example: 2 small rows stay in one session. A row that does not fit starts a second session.
+	 */
+	runTransactionInChunks = async <T = any, R = any>(
+		items: T[],
+		processor: (chunk: T[]) => Promise<R[]>,
+		sizeOf: (item: T) => number = item => bsonBytes(item),
+	): Promise<R[]> => {
+		const chunks = splitByCommandBytes(items, sizeOf);
+		const results: R[] = [];
+		let committedBytes = 0;
+
+		for (let index = 0; index < chunks.length; index++) {
+			const chunk = chunks[index];
+			if (index > 0) {
+				this.logInfo(JSON.stringify({
+					event: 'mongo/tx-rotate',
+					tag: this.dbDef.dbKey,
+					bytes: committedBytes,
+					chunk: index + 1,
+					chunks: chunks.length,
+					items: chunk.items.length,
+				}));
+			}
+
+			const chunkResult = await this.runTransaction(() => processor(chunk.items), `chunk(${chunk.items.length})`);
+			results.push(...chunkResult);
+			committedBytes = chunk.bytes;
+		}
+
+		return results;
 	};
 
 	getVersion = () => {

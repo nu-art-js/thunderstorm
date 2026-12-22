@@ -1,15 +1,18 @@
 # @nu-art/action-processor-backend
 
-Backend module for registering and executing refactoring/setup actions over HTTP. Registers routes with `@nu-art/http-server` (ApiHandler). Includes the project setup action graph (`graph_ProjectSetup`, `setProjectSetupRoots`, `projectSetupReaches`) and the setup-project action.
+## Purpose
+action-processor lets a backend register named actions (refactoring, setup, maintenance) that an admin lists and runs over HTTP, and hosts the project setup action graph. This package is the backend: `ModuleBE_ActionProcessor`, the per-action run lock and the setup graph.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/action-processor-shared` — API defs and types
-- `@nu-art/http-server` — ApiHandler, HttpServer
-- `@nu-art/ts-common` — Module, Logger, ApiException, Dispatcher
+```json
+{
+  "dependencies": {
+    "@nu-art/action-processor-backend": "?"
+  }
+}
+```
 
-## Usage
-
-Wire the module into your backend so the singleton is created (e.g. import `ModuleBE_ActionProcessor`). Ensure `HttpServer.getDefault()` is used so routes are registered. Register additional actions via `ModuleBE_ActionProcessor.registerAction(declaration, logger)`.
-
-No `@nu-art/thunderstorm-*` dependency.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get 5d101a85a813d14ee032066953371119`.

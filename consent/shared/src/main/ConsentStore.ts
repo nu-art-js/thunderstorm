@@ -5,7 +5,7 @@
  */
 
 import {BadImplementationException} from '@nu-art/ts-common';
-import type {ConsentCategoryDef, ConsentCategoryKey, ConsentChoice, ConsentSource} from './types.js';
+import type {ConsentApplyOrigin, ConsentCategoryDef, ConsentCategoryKey, ConsentChoice, ConsentSource} from './types.js';
 
 /** Where the choice is kept (localStorage in a browser). Values are strings. */
 export type ConsentStorage = {
@@ -25,7 +25,7 @@ export type ConsentStoreOptions = {
 	now?: () => number;
 };
 
-type Listener = (granted: boolean) => void;
+type Listener = (granted: boolean, origin?: ConsentApplyOrigin) => void;
 type ChangeListener = (choice: ConsentChoice | undefined) => void;
 
 /**
@@ -95,6 +95,22 @@ export class ConsentStore
 		this.apply(undefined);
 	}
 
+	/**
+	 * Writes a choice that was already made, keeping its time and policy version.
+	 * A stale or expired choice is left untouched and returns false.
+	 */
+	restore(choice: ConsentChoice): boolean {
+		if (!this.isCurrent(choice))
+			return false;
+
+		const granted: Record<ConsentCategoryKey, boolean> = {};
+		for (const category of this.options.categories)
+			granted[category.key] = category.required ? true : choice.granted[category.key] === true;
+
+		this.apply({policyVersion: choice.policyVersion, decidedAt: choice.decidedAt, granted}, 'restore');
+		return true;
+	}
+
 	subscribe(category: ConsentCategoryKey, listener: Listener): () => void {
 		let set = this.listeners.get(category);
 		if (!set)
@@ -110,7 +126,7 @@ export class ConsentStore
 		return () => this.changeListeners.delete(listener);
 	}
 
-	private apply(next: ConsentChoice | undefined): void {
+	private apply(next: ConsentChoice | undefined, origin: ConsentApplyOrigin = 'decision'): void {
 		const before = new Map(this.options.categories.map(c => [c.key, this.isGranted(c.key)]));
 		this.choice = next;
 		this.save();
@@ -120,7 +136,7 @@ export class ConsentStore
 			if (granted === before.get(category.key))
 				continue;
 
-			this.listeners.get(category.key)?.forEach(listener => listener(granted));
+			this.listeners.get(category.key)?.forEach(listener => listener(granted, origin));
 		}
 
 		this.changeListeners.forEach(listener => listener(this.getChoice()));
@@ -136,7 +152,7 @@ export class ConsentStore
 			return undefined;
 
 		const choice = parseChoice(raw);
-		if (!choice || choice.policyVersion !== this.options.policyVersion || this.now() - choice.decidedAt > this.options.maxAgeMs || choice.decidedAt > this.now()) {
+		if (!choice || !this.isCurrent(choice)) {
 			this.options.storage?.removeItem(this.options.storageKey);
 			return undefined;
 		}
@@ -153,6 +169,12 @@ export class ConsentStore
 			return this.options.storage?.removeItem(this.options.storageKey);
 
 		this.options.storage?.setItem(this.options.storageKey, JSON.stringify(this.choice));
+	}
+
+	private isCurrent(choice: ConsentChoice): boolean {
+		return choice.policyVersion === this.options.policyVersion
+			&& this.now() - choice.decidedAt <= this.options.maxAgeMs
+			&& choice.decidedAt <= this.now();
 	}
 
 	private now(): number {

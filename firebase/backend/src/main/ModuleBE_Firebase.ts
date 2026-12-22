@@ -72,6 +72,7 @@ export class ModuleBE_Firebase_Class
 
 	protected init(): void {
 		FirebaseSession.setMongoUrlResolver((authKey) => this.resolveMongoUrl(authKey));
+		FirebaseSession.setMongoClientSettingsResolver((authKey) => this.resolveMongoConfig(authKey)?.client);
 	}
 
 	protected async destroy() {

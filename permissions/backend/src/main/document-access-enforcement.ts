@@ -2,11 +2,12 @@ import type {DB_Prototype} from '@nu-art/db-api-shared';
 import {hashToUniqueId} from '@nu-art/db-api-shared';
 import type {ModuleBE_BaseDB, PreWriteInterceptor, QueryInterceptor, PreDeleteInterceptor} from '@nu-art/db-api-backend';
 import type {DatabaseDef_AccessGroup, DocumentAccessFields, DocumentAccessInner, ScopedAccessIds} from '@nu-art/permissions-shared';
-import {AccessScope_Self, AllDocumentAccessKeys} from '@nu-art/permissions-shared';
+import {AccessGroup_DbKey, AccessScope_Self, AllDocumentAccessKeys, AssignScopeGroupId} from '@nu-art/permissions-shared';
 import {filterDuplicates, tsValidateResult, tsValidator_arrayOfUniqueIds, UniqueId} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {MemKey} from '@nu-art/ts-common/mem-storage/MemStorage';
-import {MemKey_UserAccessIds} from './consts.js';
+import {DBDef_Session} from '@nu-art/user-account-shared';
+import {MemKey_SessionExtraReaders, MemKey_UserAccessIds} from './consts.js';
 
 type AccessCarrier = { __access?: DocumentAccessInner };
 
@@ -30,7 +31,6 @@ function documentAccessBypassed(): boolean {
 const documentAccessInnerValidator: Record<keyof DocumentAccessInner, typeof tsValidator_arrayOfUniqueIds> = {
 	readers: tsValidator_arrayOfUniqueIds,
 	writers: tsValidator_arrayOfUniqueIds,
-	creators: tsValidator_arrayOfUniqueIds,
 	deleters: tsValidator_arrayOfUniqueIds,
 	owners: tsValidator_arrayOfUniqueIds,
 };
@@ -58,7 +58,6 @@ function defaultAccessFields(callerAccessIds: UniqueId[]): DocumentAccessFields 
 		__access: {
 			readers: [callerId],
 			writers: [callerId],
-			creators: [callerId],
 			deleters: [callerId],
 			owners: [callerId],
 		}
@@ -73,6 +72,31 @@ function withAdminReader(access: DocumentAccessInner): DocumentAccessInner {
 		...access,
 		readers: filterDuplicates([...(access.readers ?? []), permissionsAdminGroupId]),
 	};
+}
+
+// The read bucket and the bootstrap service account keep bootstrap as their only writer.
+const readBucketGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/read-bucket');
+const bootstrapServiceAccountGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('bootstrap-admin');
+
+/**
+ * Permissions Admin and the assign-scope group can load an ordinary access group and change its members.
+ * Example: readers [creator] become [creator, admin, assign-scope]. Writers gain the same two groups.
+ */
+function withAdminAssigner(access: DocumentAccessInner): DocumentAccessInner {
+	const assigners = [permissionsAdminGroupId, AssignScopeGroupId];
+	return {
+		...access,
+		readers: filterDuplicates([...(access.readers ?? []), ...assigners]),
+		writers: filterDuplicates([...(access.writers ?? []), ...assigners]),
+	};
+}
+
+function stampAccessGroupAssigner(dbKey: string, dbItem: {_id?: string}, access: DocumentAccessInner | undefined): DocumentAccessInner | undefined {
+	if (dbKey !== AccessGroup_DbKey || !access)
+		return access;
+	if (dbItem._id === readBucketGroupId || dbItem._id === bootstrapServiceAccountGroupId)
+		return access;
+	return withAdminAssigner(access);
 }
 
 function assertCallerAccess(access: Partial<DocumentAccessInner>, callerIds: UniqueId[], ...keys: (keyof DocumentAccessInner)[]): void {
@@ -101,13 +125,32 @@ function createQueryInterceptor<Database extends DB_Prototype>(
 	};
 }
 
+async function stampResolved<Database extends DB_Prototype>(
+	dbItem: Database['uiType'],
+	resolver: AccessContextResolver<Database>,
+): Promise<void> {
+	const item = dbItem as AccessCarrier;
+	const resolved = await resolver(dbItem);
+	item.__access = withAdminReader(resolved.__access);
+}
+
 function createPreWriteInterceptor<Database extends DB_Prototype>(
 	resolverProvider: () => AccessContextResolver<Database> | undefined,
-	scopeKeysProvider: () => string[] | undefined
+	scopeKeysProvider: () => string[] | undefined,
+	dbKey: string,
 ): PreWriteInterceptor<Database> {
 	return async (dbItem, original) => {
 		if (documentAccessBypassed())
 			return;
+
+		const resolver = resolverProvider();
+		// A token refresh has no caller. The people named for this login must still be stamped, or the owner's list cannot read the sign-in and calls it expired.
+		// Example: Cursor refreshes a job login. Erin and Alice stay readers. A repair names them again when a previous refresh dropped them.
+		const namedHolders = dbKey === DBDef_Session.dbKey && (MemKey_SessionExtraReaders.get([]).length > 0 || (!getCallerScopedAccessIds() && !original));
+		if (namedHolders && resolver) {
+			await stampResolved(dbItem, resolver);
+			return;
+		}
 
 		const scopedDict = getCallerScopedAccessIds();
 		if (!scopedDict)
@@ -117,7 +160,6 @@ function createPreWriteInterceptor<Database extends DB_Prototype>(
 		delete item.__access;
 
 		if (!original) {
-			const resolver = resolverProvider();
 			if (resolver) {
 				const resolved = await resolver(dbItem);
 				item.__access = resolved.__access;
@@ -127,7 +169,7 @@ function createPreWriteInterceptor<Database extends DB_Prototype>(
 			}
 
 			if (item.__access)
-				item.__access = withAdminReader(item.__access);
+				item.__access = stampAccessGroupAssigner(dbKey, dbItem as {_id?: string}, withAdminReader(item.__access));
 
 			return;
 		}
@@ -136,7 +178,7 @@ function createPreWriteInterceptor<Database extends DB_Prototype>(
 		if (!existingAccess)
 			return;
 
-		item.__access = copyAccessFields(original as Record<string, unknown>).__access;
+		item.__access = stampAccessGroupAssigner(dbKey, dbItem as {_id?: string}, copyAccessFields(original as Record<string, unknown>).__access);
 		assertCallerAccess(existingAccess, resolveAccessIds(scopedDict, scopeKeysProvider()), 'writers', 'owners');
 	};
 }
@@ -169,7 +211,6 @@ export function copyAccessFields(source: Record<string, unknown>): DocumentAcces
 		__access: {
 			readers: [...(access?.readers ?? [])],
 			writers: [...(access?.writers ?? [])],
-			creators: [...(access?.creators ?? [])],
 			deleters: [...(access?.deleters ?? [])],
 			owners: [...(access?.owners ?? [])],
 		}
@@ -224,6 +265,6 @@ export function wireDocumentAccess<Database extends DB_Prototype>(
 ): void {
 	patchCollectionValidator(dbModule);
 	dbModule.registerQueryInterceptor(createQueryInterceptor(scopeKeysProvider));
-	dbModule.registerPreWriteInterceptor(createPreWriteInterceptor(resolverProvider, scopeKeysProvider));
+	dbModule.registerPreWriteInterceptor(createPreWriteInterceptor(resolverProvider, scopeKeysProvider, dbModule.dbDef.dbKey));
 	dbModule.registerPreDeleteInterceptor(createPreDeleteInterceptor(scopeKeysProvider));
 }

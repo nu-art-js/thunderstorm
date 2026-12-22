@@ -1,17 +1,18 @@
 # @nu-art/archiving-frontend
 
-Frontend module for archiving APIs: hard-delete (unique/all) and get document history. Uses `@nu-art/http-client`.
+## Purpose
+archiving keeps prior versions of documents of registered collections and serves hard delete and document history. This package is the frontend client: `ModuleFE_Archiving`.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/archiving-shared`, `@nu-art/http-client`, `@nu-art/ts-common`
+```json
+{
+  "dependencies": {
+    "@nu-art/archiving-frontend": "?"
+  }
+}
+```
 
-## Usage
-
-Set `HttpClient.default` or pass `httpClient` to the constructor, then use `ModuleFE_Archiving.vv1.hardDeleteUnique(body)`, `.hardDeleteAll(params)`, `.getDocumentHistory(params)`; call `.executeSync()` to run the request.
-
-## Exports
-
-- `ModuleFE_Archiving`
-
-No `@nu-art/thunderstorm-*` dependency.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get e0d0e33b4f62b6b26aa0658aeb2b9482`.

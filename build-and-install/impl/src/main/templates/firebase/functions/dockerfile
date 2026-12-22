@@ -1,19 +1,16 @@
-FROM node:26
-WORKDIR /workspace/dist
+# syntax=docker/dockerfile:1.7
+FROM node:26-slim
+WORKDIR /app
 
-# Copy dist folder (which contains package.json and all compiled code)
-COPY dist/ ./
+# The functions framework, then every package.json cut to name and dependencies.
+# Same dependencies give the same stubs, so these layers are reused until a dependency changes.
+RUN npm install -g @google-cloud/functions-framework
+COPY deps/ ./
+RUN npm install --omit=dev --no-audit --no-fund
 
-# Install dependencies including functions-framework
-RUN npm install --production && \
-    npm install -g @google-cloud/functions-framework
+# Compiled code and the internal packages fill the links. --link does not need the layers above unpacked.
+COPY --link dist/ ./
 
-# Expose the port that Cloud Run will use
+# FUNCTION_TARGET (set by deployment) picks the exported function. PORT is set by Cloud Run (default 8080).
 EXPOSE 8080
-
-# Use functions-framework to run the function
-# FUNCTION_TARGET environment variable (set by deployment) specifies which exported function to invoke
-# PORT is automatically set by Cloud Run (default 8080)
-# The framework will load index.js (since we're already in the dist directory)
 CMD ["functions-framework", "--source=index.js"]
-

@@ -1,14 +1,15 @@
 import {Module} from '@nu-art/ts-common';
 import {ApiHandler} from '@nu-art/http-server';
-import {RequirePermission} from '@nu-art/permissions-backend';
 import {
 	API_Messaging,
 	ApiDef_Messaging,
+	ListMessageReactionsRequest,
+	ListMessageReactionsResponse,
 	PaginatedMessagesRequest,
 	PaginatedMessagesResponse,
-	PermissionScope_Messaging,
 } from '@nu-art/ts-messaging-shared';
 import {ModuleBE_MessageDB} from './ModuleBE_MessageDB.js';
+import {ModuleBE_MessageReactionDB} from './ModuleBE_MessageReactionDB.js';
 
 const DefaultPageSize = 50;
 
@@ -19,10 +20,36 @@ export class ModuleBE_MessagingApi_Class
 		super('MessagingApi');
 	}
 
-	@RequirePermission(PermissionScope_Messaging, 'read')
 	@ApiHandler(ApiDef_Messaging.getMessages)
 	async getMessages(body: API_Messaging['getMessages']['Body']): Promise<PaginatedMessagesResponse> {
 		return this.listMessages(body);
+	}
+
+	@ApiHandler(ApiDef_Messaging.listMessageReactions)
+	async listMessageReactions(body: API_Messaging['listMessageReactions']['Body']): Promise<ListMessageReactionsResponse> {
+		return this.queryReactions(body);
+	}
+
+	@ApiHandler(ApiDef_Messaging.addMessageReaction)
+	async addMessageReaction(body: API_Messaging['addMessageReaction']['Body']) {
+		return ModuleBE_MessageReactionDB.addReaction(body);
+	}
+
+	@ApiHandler(ApiDef_Messaging.removeMessageReaction)
+	async removeMessageReaction(body: API_Messaging['removeMessageReaction']['Body']): Promise<void> {
+		await ModuleBE_MessageReactionDB.removeReaction(body);
+	}
+
+	async queryReactions(request: ListMessageReactionsRequest): Promise<ListMessageReactionsResponse> {
+		if (!request.messageIds?.length)
+			return {reactions: []};
+
+		// @ts-ignore — Mongo $in on messageId
+		const reactions = await ModuleBE_MessageReactionDB.query.custom({
+			where: {messageId: {$in: request.messageIds}},
+		});
+
+		return {reactions};
 	}
 
 	async listMessages(request: PaginatedMessagesRequest): Promise<PaginatedMessagesResponse> {

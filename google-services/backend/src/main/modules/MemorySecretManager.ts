@@ -111,6 +111,12 @@ export class MemorySecretManager implements SecretManagerApi {
 		return [];
 	}
 
+	async listSecrets(request: {parent: string}) {
+		return [[...this.secrets.keys()]
+			.filter(name => name.startsWith(`${request.parent}/secrets/`))
+			.map(name => ({name}))];
+	}
+
 	private storedVersion(secretName: string, version: string): StoredVersion | undefined {
 		const stored = this.secrets.get(secretName);
 		if (!stored)

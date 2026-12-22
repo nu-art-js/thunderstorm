@@ -16,6 +16,9 @@
  * limitations under the License.
  */
 
+/** Type and subtype, without parameters. `text/html; charset=utf-8` is `text/html`. */
+export const mimeMediaType = (mimeType: string): string => mimeType.split(';')[0].trim().toLowerCase();
+
 /** MIME type constants for common file types */
 
 /** Text/plain MIME type */

@@ -29,6 +29,9 @@ import {ReactComponent as Crosshair} from './svgs/icon__crosshair.svg';
 import {ReactComponent as Pin} from './svgs/icon__pin.svg';
 import {ReactComponent as Pulse} from './svgs/icon__pulse.svg';
 import {ReactComponent as Undo} from './svgs/icon__undo.svg';
+import {ReactComponent as Send} from './svgs/icon__send.svg';
+import {ReactComponent as Duplicate} from './svgs/icon__duplicate.svg';
+import {ReactComponent as Edit} from './svgs/icon__edit.svg';
 
 export type IconStyle = {
 	color: string;
@@ -95,6 +98,9 @@ export const TS_Icons = {
 	pin: {component: genIcon(Pin)},
 	pulse: {component: genIcon(Pulse)},
 	undo: {component: genIcon(Undo)},
+	send: {component: genIcon(Send)},
+	duplicate: {component: genIcon(Duplicate)},
+	edit: {component: genIcon(Edit)},
 };
 
 export const tsIconKeys = (): TSIcons[] => {

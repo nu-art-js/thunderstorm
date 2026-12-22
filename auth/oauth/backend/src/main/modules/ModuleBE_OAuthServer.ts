@@ -6,12 +6,12 @@
 
 import {BadImplementationException, Module, MUSTNeverHappenException} from '@nu-art/ts-common';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
-import {ApiHandler, MemKey_HttpRawResponse, MemKey_HttpRequest, MemKey_HttpResponse} from '@nu-art/http-server';
+import {ApiHandler, HttpServer, MemKey_HttpRawResponse, MemKey_HttpRequest, MemKey_HttpResponse} from '@nu-art/http-server';
 import * as jose from 'jose';
 import {randomUUID, createHash} from 'node:crypto';
 import type {OAuthServerMetadata, OAuthTokenClaims, OAuthClientRegistrationResponse, OAuthContextBinder, OAuthResourceMatcher} from '@nu-art/oauth-shared';
 import {API_OAuth, ApiDef_OAuth, OAuthGrantUserId_PendingConsent, OAuthTokenKind_OAuthJwt, OAuthTokenKind_SessionJwt} from '@nu-art/oauth-shared';
-import type {DB_OAuthClient, DB_OAuthGrant} from '@nu-art/oauth-shared';
+import type {DB_OAuthClient, DB_OAuthGrant, DB_OAuthToken} from '@nu-art/oauth-shared';
 import {ModuleBE_OAuthClientDB} from './ModuleBE_OAuthClientDB.js';
 import {ModuleBE_OAuthGrantDB} from './ModuleBE_OAuthGrantDB.js';
 import {ModuleBE_OAuthSigningKeyDB} from './ModuleBE_OAuthSigningKeyDB.js';
@@ -19,6 +19,7 @@ import {ModuleBE_OAuthTokenDB} from './ModuleBE_OAuthTokenDB.js';
 import {MemKey_AccountId, MemKey_DB_Session, ModuleBE_SessionDB} from '@nu-art/user-account-backend';
 import {MemKey_OAuthClientId} from './ModuleBE_OAuthClientSessionData.js';
 import {HttpCodes} from '@nu-art/api-types';
+import {trackBackground} from '@nu-art/db-api-backend';
 
 type Config = {
 	issuer: string;
@@ -27,6 +28,8 @@ type Config = {
 	refreshTokenTtlMs: number;
 	authorizationCodeTtlMs: number;
 	signingAlgorithm: 'RS256' | 'ES256';
+	/** RFC 8414 `scopes_supported`. Empty while this AS does not use OAuth scopes as an ACL. */
+	scopesSupported: string[];
 };
 
 const DefaultConfig: Config = {
@@ -36,9 +39,10 @@ const DefaultConfig: Config = {
 	refreshTokenTtlMs: 86_400_000 * 30,
 	authorizationCodeTtlMs: 600_000,
 	signingAlgorithm: 'RS256',
+	scopesSupported: [],
 };
 
-/** Public origin the client used. Host wins over RTDB issuer/baseUrl so sandbox cannot advertise stable. */
+/** API origin the client used. Host wins over the configured API origin so a sandbox cannot advertise stable. */
 const resolveOAuthPublicOrigin = (fallback: string): string => {
 	try {
 		const req = MemKey_HttpRequest.get();
@@ -69,11 +73,22 @@ export class ModuleBE_OAuthServer_Class
 	private kid!: string;
 	private keysReady!: Promise<void>;
 	private userResolver?: OAuthUserResolver;
+	private sessionRefreshRejected?: (token: DB_OAuthToken) => Promise<void>;
 	private readonly contextBinders: {matches: OAuthResourceMatcher; binder: OAuthContextBinder}[] = [];
 
 	constructor() {
 		super();
 		this.setDefaultConfig(DefaultConfig);
+	}
+
+	/** Beamz ends a session service account when its refresh will not be renewed. */
+	registerSessionRefreshRejected(handler: (token: DB_OAuthToken) => Promise<void>): void {
+		this.sessionRefreshRejected = handler;
+	}
+
+	/** The `expires_in` a client is told, in milliseconds. A connection session turns inactive after this. */
+	accessTokenTtlMs(): number {
+		return this.config.accessTokenTtlMs;
 	}
 
 	setUserResolver(resolver: OAuthUserResolver): this {
@@ -92,13 +107,21 @@ export class ModuleBE_OAuthServer_Class
 		return this;
 	}
 
+	/** Shared API origin when set, otherwise this module's own value. */
+	private configuredApiOrigin(own: string): string {
+		return HttpServer.getDefault().getApiOrigin() || own;
+	}
+
 	protected init(): void {
-		this.logInfo(`OAuth server initializing — issuer: '${this.config.issuer}', baseUrl: '${this.config.baseUrl}'`);
+		const issuer = this.configuredApiOrigin(this.config.issuer);
+		const baseUrl = this.configuredApiOrigin(this.config.baseUrl);
+		this.logInfo(`OAuth server initializing — issuer: '${issuer}', baseUrl: '${baseUrl}'`);
 		this.logInfo(`OAuth server: userResolver=${!!this.userResolver}, contextBinders=${this.contextBinders.length}`);
-		if (!this.config.issuer || !this.config.baseUrl)
+		if (!issuer || !baseUrl)
 			this.logWarningBold('OAuth server issuer and baseUrl must be configured. Using empty defaults.');
 
 		this.keysReady = this.loadOrCreateSigningKey();
+		trackBackground(this.keysReady);
 	}
 
 	private loadOrCreateSigningKey(): Promise<void> {
@@ -172,7 +195,7 @@ export class ModuleBE_OAuthServer_Class
 
 	@ApiHandler(ApiDef_OAuth.getServerMetadata)
 	async handleServerMetadata(_params: API_OAuth['getServerMetadata']['Params']): Promise<API_OAuth['getServerMetadata']['Response']> {
-		const baseUrl = resolveOAuthPublicOrigin(this.config.baseUrl);
+		const baseUrl = resolveOAuthPublicOrigin(this.configuredApiOrigin(this.config.baseUrl));
 		const metadata: OAuthServerMetadata = {
 			issuer: baseUrl,
 			authorization_endpoint: `${baseUrl}/oauth/authorize`,
@@ -180,7 +203,7 @@ export class ModuleBE_OAuthServer_Class
 			registration_endpoint: `${baseUrl}/oauth/register`,
 			jwks_uri: `${baseUrl}/oauth/jwks`,
 			revocation_endpoint: `${baseUrl}/oauth/revoke`,
-			scopes_supported: await this.getAllSupportedScopes(),
+			scopes_supported: [...this.config.scopesSupported],
 			response_types_supported: ['code'],
 			grant_types_supported: ['authorization_code', 'refresh_token'],
 			code_challenge_methods_supported: ['S256'],
@@ -295,8 +318,20 @@ export class ModuleBE_OAuthServer_Class
 		const accountId = MemKey_AccountId.get();
 		this.logInfo(`  grant resource=${grant.resource ?? 'none'} binder=${binder.constructor.name} accountId=${accountId}`);
 		const context = await binder.loadConsentContext(accountId, grant.resource);
-		this.logInfo(`  consent context loaded: kind=${(context as {kind?: string}).kind ?? 'unknown'}`);
-		return context;
+		// Same client-row read as complete-authorization: the row is written before a reader list exists.
+		const oauthClient = (await ModuleBE_OAuthClientDB.query.unManipulatedQuery({where: {clientId: grant.clientId}, limit: 1}))[0];
+		let returnHost: string | undefined;
+		try {
+			returnHost = new URL(grant.redirectUri).host;
+		} catch (err: unknown) {
+			this.logWarning(`consent return host: ${grant.redirectUri}`, err as Error);
+		}
+		this.logInfo(`  consent context loaded: kind=${(context as {kind?: string}).kind ?? 'unknown'} client=${oauthClient?.name ?? 'none'}`);
+		return {
+			...context,
+			...(oauthClient?.name ? {clientName: oauthClient.name} : {}),
+			...(returnHost ? {returnHost} : {}),
+		};
 	}
 
 	@ApiHandler(ApiDef_OAuth.completeAuthorization)
@@ -321,16 +356,17 @@ export class ModuleBE_OAuthServer_Class
 			deviceId,
 			label: oauthClient.name,
 		};
-		const sessionId = await binder.mintSession({claims});
+		const sessionId = await binder.mintSession({claims, resource: grant.resource});
 		this.logInfo(`  session minted: sessionId=${sessionId}`);
+		const mintedSession = await ModuleBE_SessionDB._session.query.byId(sessionId);
 
 		await ModuleBE_OAuthGrantDB.set.item({
 			...grant,
-			userId: accountId,
+			userId: mintedSession.accountId,
 			sessionId,
 			used: false,
 		});
-		this.logInfo(`  grant updated: userId=${accountId} redirectUri=${grant.redirectUri}`);
+		this.logInfo(`  grant updated: userId=${mintedSession.accountId} redirectUri=${grant.redirectUri}`);
 
 		return {
 			redirectUri: grant.redirectUri,
@@ -387,7 +423,7 @@ export class ModuleBE_OAuthServer_Class
 		const clientSecret = authMethod !== 'none' ? randomUUID() : undefined;
 		const grantTypes = body.grant_types ?? ['authorization_code'];
 		const responseTypes = body.response_types ?? ['code'];
-		const allowedScopes = body.scope?.split(' ') ?? await this.getAllSupportedScopes();
+		const allowedScopes = body.scope?.split(' ').filter(Boolean) ?? [];
 
 		const client = await ModuleBE_OAuthClientDB.create.item({
 			clientId,
@@ -438,7 +474,9 @@ export class ModuleBE_OAuthServer_Class
 		const tokenHash = createHash('sha256').update(body.token).digest('hex');
 		const tokenRecord = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1}))[0];
 		if (tokenRecord) {
-			await ModuleBE_OAuthTokenDB.set.item({...tokenRecord, revoked: true});
+			const revoked = {...tokenRecord, revoked: true};
+			await ModuleBE_OAuthTokenDB.set.item(revoked);
+			await this.sessionRefreshRejected?.(revoked);
 			this.logInfo(`Token revoked for client ${tokenRecord.clientId}`);
 		}
 
@@ -489,11 +527,17 @@ export class ModuleBE_OAuthServer_Class
 				throw new BadImplementationException('Consent grant is missing sessionId');
 
 			const dbSession = await ModuleBE_SessionDB._session.query.byId(grant.sessionId);
+			const endAt = await this.sessionEndAt(grant.resource, grant.sessionId, Date.now() + this.config.refreshTokenTtlMs);
+			if (endAt <= Date.now()) {
+				res.status(400).json({error: 'invalid_grant', error_description: 'Invalid or expired refresh token'});
+				return;
+			}
 
 			const refreshTokenValue = await this.issueRefreshToken(
 				grant.userId,
 				grant.clientId,
 				grant.scopes,
+				endAt,
 				{
 					resource: grant.resource,
 					sessionId: dbSession._id,
@@ -513,7 +557,12 @@ export class ModuleBE_OAuthServer_Class
 		}
 
 		const accessToken = await this.issueAccessToken(grant.userId, grant.clientId, grant.scopes);
-		const refreshTokenValue = await this.issueRefreshToken(grant.userId, grant.clientId, grant.scopes);
+		const refreshTokenValue = await this.issueRefreshToken(
+			grant.userId,
+			grant.clientId,
+			grant.scopes,
+			Date.now() + this.config.refreshTokenTtlMs,
+		);
 
 		this.logInfo(`  TOKEN ISSUED: clientId=${clientId}, scopes=[${grant.scopes.join(', ')}]`);
 		res.json({
@@ -534,6 +583,8 @@ export class ModuleBE_OAuthServer_Class
 		const tokenRecord = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1}))[0];
 
 		if (!tokenRecord || tokenRecord.revoked || tokenRecord.expiresAt < Date.now()) {
+			if (tokenRecord && (tokenRecord.revoked || tokenRecord.expiresAt < Date.now()))
+				await this.sessionRefreshRejected?.(tokenRecord);
 			res.status(400).json({error: 'invalid_grant', error_description: 'Invalid or expired refresh token'});
 			return;
 		}
@@ -547,14 +598,22 @@ export class ModuleBE_OAuthServer_Class
 			if (!tokenRecord.sessionId)
 				throw new BadImplementationException('Session-JWT refresh token is missing sessionId');
 
+			const endAt = await this.sessionEndAt(tokenRecord.resource, tokenRecord.sessionId, tokenRecord.expiresAt);
+			if (endAt <= Date.now()) {
+				await this.sessionRefreshRejected?.(tokenRecord);
+				res.status(400).json({error: 'invalid_grant', error_description: 'Invalid or expired refresh token'});
+				return;
+			}
+
 			// Refresh token already authorized this call. Session module verifies the (possibly
 			// expired) JWT signature and re-mints claims without collectSessionData.
-			const dbSession = await ModuleBE_SessionDB._session.rotate.refreshViaExpiredJwt.byId(tokenRecord.sessionId);
+			const dbSession = await ModuleBE_SessionDB._session.rotate.refreshViaExpiredJwt.byId(tokenRecord.sessionId, endAt);
 
 			const newRefreshToken = await this.issueRefreshToken(
 				tokenRecord.userId,
 				tokenRecord.clientId,
 				tokenRecord.scopes,
+				endAt,
 				{
 					resource: tokenRecord.resource,
 					sessionId: dbSession._id,
@@ -576,7 +635,12 @@ export class ModuleBE_OAuthServer_Class
 		}
 
 		const accessToken = await this.issueAccessToken(tokenRecord.userId, tokenRecord.clientId, tokenRecord.scopes);
-		const newRefreshToken = await this.issueRefreshToken(tokenRecord.userId, tokenRecord.clientId, tokenRecord.scopes);
+		const newRefreshToken = await this.issueRefreshToken(
+			tokenRecord.userId,
+			tokenRecord.clientId,
+			tokenRecord.scopes,
+			tokenRecord.expiresAt,
+		);
 
 		await ModuleBE_OAuthTokenDB.set.item({...tokenRecord, revoked: true});
 
@@ -602,8 +666,8 @@ export class ModuleBE_OAuthServer_Class
 		} satisfies Partial<OAuthTokenClaims>)
 			.setProtectedHeader({alg: this.config.signingAlgorithm, kid: this.kid})
 			.setSubject(userId)
-			.setIssuer(resolveOAuthPublicOrigin(this.config.issuer))
-			.setAudience(resolveOAuthPublicOrigin(this.config.baseUrl))
+			.setIssuer(resolveOAuthPublicOrigin(this.configuredApiOrigin(this.config.issuer)))
+			.setAudience(resolveOAuthPublicOrigin(this.configuredApiOrigin(this.config.baseUrl)))
 			.setIssuedAt(now)
 			.setExpirationTime(exp)
 			.setJti(jti)
@@ -628,6 +692,7 @@ export class ModuleBE_OAuthServer_Class
 		userId: string,
 		clientId: string,
 		scopes: string[],
+		expiresAt: number,
 		options?: {
 			resource?: string;
 			sessionId?: string;
@@ -642,7 +707,7 @@ export class ModuleBE_OAuthServer_Class
 			clientId,
 			userId,
 			scopes,
-			expiresAt: Date.now() + this.config.refreshTokenTtlMs,
+			expiresAt,
 			issuedAt: Date.now(),
 			revoked: false,
 			tokenType: 'refresh',
@@ -654,14 +719,12 @@ export class ModuleBE_OAuthServer_Class
 		return refreshToken;
 	}
 
-	private async getAllSupportedScopes(): Promise<string[]> {
-		const clients = await ModuleBE_OAuthClientDB.query.custom({where: {}});
-		const scopes = new Set<string>();
-		for (const client of clients) {
-			for (const scope of client.allowedScopes)
-				scopes.add(scope);
-		}
-		return Array.from(scopes);
+	/** Earlier of the approval token's end and the binder's end for this login. */
+	private async sessionEndAt(resource: string | undefined, sessionId: string, tokenExpiresAt: number): Promise<number> {
+		const applicative = await this.resolveContextBinder(resource)?.sessionEndAt?.(sessionId);
+		if (applicative === undefined)
+			return tokenExpiresAt;
+		return Math.min(tokenExpiresAt, applicative);
 	}
 
 	private resolveContextBinder(resource: string | undefined): OAuthContextBinder | undefined {
@@ -708,8 +771,8 @@ export class ModuleBE_OAuthServer_Class
 		return {
 			verifyAccessToken: async (token: string) => {
 				const {payload} = await jose.jwtVerify(token, self.publicKey, {
-					issuer: resolveOAuthPublicOrigin(self.config.issuer),
-					audience: resolveOAuthPublicOrigin(self.config.baseUrl),
+					issuer: resolveOAuthPublicOrigin(self.configuredApiOrigin(self.config.issuer)),
+					audience: resolveOAuthPublicOrigin(self.configuredApiOrigin(self.config.baseUrl)),
 				});
 
 				const tokenHash = createHash('sha256').update(token).digest('hex');

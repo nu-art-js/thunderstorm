@@ -1,15 +1,18 @@
 # @nu-art/backup-shared
 
-Shared types and API definitions for the backup feature (Firestore backup to Storage, scheduled backups). Used by backup-backend.
+## Purpose
+backup dumps the documents of chosen DB modules to a CSV in the main storage bucket, with a metadata file and a copy of the Realtime Database root, and records each run in a status collection. This package is the shared contract: `ApiDef_BackupDoc`, `DBDef_BackupDoc` and the backup types.
 
-## Contents
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- **types** — `DB_BackupDoc`, `DBProto_BackupDoc`, `FetchBackupDoc`, `BackupMetaData`, etc.
-- **db-def** — `DBDef_BackupDoc` for the backup status Firestore collection
-- **apis** — `ApiDef_BackupDoc`, `Request_BackupId`, `Response_BackupDocs`
+```json
+{
+  "dependencies": {
+    "@nu-art/backup-shared": "?"
+  }
+}
+```
 
-## Deps
-
-- `@nu-art/api-types`, `@nu-art/ts-common`
-
-No `@nu-art/thunderstorm-*` dependency.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get 0a6d267274eed16e3647bf641ab6433a`.

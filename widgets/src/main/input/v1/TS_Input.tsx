@@ -26,6 +26,7 @@ import {
 	guardKeyDownWhenDisabled,
 	resolveCopyFriendlyDisabledAttrs
 } from '../copy-friendly-disabled.js';
+import {passwordManagerIgnoreProps} from '../password-manager.js';
 
 type MetaKeys = 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey';
 export type TS_InputProps<Key extends string | number> = TS_BaseInputProps<Key, HTMLInputElement> & {
@@ -83,7 +84,7 @@ export class TS_Input<Key extends string = string>
 			props.onBlur?.(value, event);
 		}} name={props.name || props.id} placeholder={this.state.placeholder}
 									className={_className('ts-input', disabled && 'disabled', props.className)} value={this.state.value}
-									onChange={this.changeValue} onKeyDown={guardKeyDownWhenDisabled(disabled, this.onKeyDown)} autoComplete={props.autoComplete ? 'on' : 'off'}
+									onChange={this.changeValue} onKeyDown={guardKeyDownWhenDisabled(disabled, this.onKeyDown)} {...passwordManagerIgnoreProps}
 									onFocus={blurOnFocusWhenDisabled(disabled)}/>;
 	}
 }

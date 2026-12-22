@@ -20,9 +20,6 @@ tsLibs=(
   ts-focused-object
   ts-messaging
   ts-workspace
-  push-pub-sub
-  jira
-  bug-report
   github
   file-upload
   ts-openai

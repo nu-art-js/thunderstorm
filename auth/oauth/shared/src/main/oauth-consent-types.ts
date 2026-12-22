@@ -28,6 +28,8 @@ export type OAuthCompleteAuthorizationResponse = {
 // only the binder (and app session collectors) read keys inside it.
 export type OAuthContextMintParams = {
 	claims?: TS_Object;
+	/** RFC 8707 resource. Beamz reads the connection id from its mcpScope query. */
+	resource?: string;
 };
 
 // App-owned extension point. Each consuming module registers a binder for the resource(s) it owns;
@@ -38,6 +40,8 @@ export type OAuthContextBinder = {
 	resolveConsentRedirect: (authReqId: string, resource?: string) => string;
 	loadConsentContext: (accountId: string, resource?: string) => Promise<OAuthConsentContext>;
 	mintSession: (params: OAuthContextMintParams) => Promise<string>;
+	/** Absolute end of this login, in ms. Undefined when this binder has no earlier end. */
+	sessionEndAt?: (sessionId: string) => Promise<number | undefined>;
 };
 
 // Predicate a module supplies at registration to claim the (opaque) RFC 8707 resource(s) it governs.

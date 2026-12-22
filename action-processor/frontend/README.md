@@ -1,16 +1,18 @@
 # @nu-art/action-processor-frontend
 
-Frontend module and UI for listing and executing action-processor actions. Uses `@nu-art/http-client` to call the backend. Exports `ModuleFE_ActionProcessor`, `ATS_ActionProcessor` (screen component), and `Dialog_ActionProcessorConfirmation`.
+## Purpose
+action-processor lets a backend register named actions (refactoring, setup, maintenance) that an admin lists and runs over HTTP, and hosts the project setup action graph. This package is the frontend: `ModuleFE_ActionProcessor` and the `ATS_ActionProcessor` screen with its confirmation dialog.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/action-processor-shared` — API defs and types
-- `@nu-art/http-client` — HttpClient, createRequest
-- `@nu-art/ts-common` — Module
-- React
+```json
+{
+  "dependencies": {
+    "@nu-art/action-processor-frontend": "?"
+  }
+}
+```
 
-## Usage
-
-Set `HttpClient.default` (or pass an HttpClient to `ModuleFE_ActionProcessor` constructor), then use `ModuleFE_ActionProcessor.vv1.list({}).executeSync()` and `ModuleFE_ActionProcessor.vv1.execute({key}).executeSync()`. Or render `<ATS_ActionProcessor />` for the full list + confirmation dialog UI.
-
-No `@nu-art/thunderstorm-*` dependency.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get 5d101a85a813d14ee032066953371119`.

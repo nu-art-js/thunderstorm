@@ -19,6 +19,7 @@ import {DEFAULT_TEMPLATE_PATTERN, FileSystemUtils} from '@nu-art/ts-common/utils
 import {Unit_TypescriptLib, Unit_TypescriptLib_Config} from '../Unit_TypescriptLib.js';
 import {deployLogFilter, ensureArtifactRegistryRepository, resolveCloudRunRegion, resolveDatabaseURL} from './common.js';
 import {cloudSchedulerCron, invokerIamDisabled} from './cloud-scheduler.js';
+import {imageDepsStubJson, readImageManifests} from './image-deps-manifest.js';
 import {mongoEmuContainerBaseName, mongoEmuContainerName, mongoReplicaSetEnsureEval} from './mongo-emulator.js';
 import {vendoredFileSpecifier} from './vendored-file-specifier.js';
 
@@ -46,12 +47,22 @@ export type FunctionResourceConfig = {
 	maxInstances?: number; // Maximum number of instances (default: 100)
 };
 
+export type FunctionVpcEgress = 'all-traffic' | 'private-ranges-only';
+
+/** Direct VPC egress for the Cloud Run revision. Absent means the revision has no VPC interface. */
+export type FunctionVpcConfig = {
+	network: string;
+	subnet: string;
+	egress?: FunctionVpcEgress;
+};
+
 export type FunctionConfig = {
 	name: string;          // Function name (must match exported function name)
 	trigger: FunctionTriggerType; // Trigger type: 'http', 'schedule', or 'eventarc'
 	schedule?: string;    // Schedule expression (required for 'schedule' trigger, e.g., 'every 24 hours', '0 2 * * *')
 	serviceAccountName?: string; // Optional: Service account email (if omitted, uses default Cloud Run service account)
 	resources?: FunctionResourceConfig; // Per-function resource configuration
+	vpc?: FunctionVpcConfig;
 };
 
 export type MongoEmulatorConfig = {
@@ -392,6 +403,16 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 		this.logInfo(`Created staging directory at ${stagingDir}`);
 		this.logInfo(`  - Copied dist/ from ${this.config.output} (includes package.json)`);
 
+		// Every package.json, cut to name and dependencies, at the same paths as in dist/.
+		// The image installs from these in a layer that a code change does not rebuild.
+		const manifests = readImageManifests(distTargetPath);
+		for (const {path, manifest} of manifests) {
+			const stubPath = resolve(stagingDir, 'deps', path);
+			await FileSystemUtils.folder.create(dirname(stubPath));
+			await FileSystemUtils.file.write(stubPath, imageDepsStubJson(manifest));
+		}
+		this.logInfo(`  - Wrote ${manifests.length} dependency stubs under deps/`);
+
 		// Generate Dockerfile in staging directory
 		// Build context will be staging directory
 		const dockerfileName = containerDeployment.dockerfile || 'Dockerfile';
@@ -415,13 +436,16 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 		};
 
 		this.logDebug(`Metadata: `, metadata);
+		// One shell argument per label. Example: --label 'build.tag=0.1.309'
 		const labels = Object.entries(metadata)
-			.map(([key, value]) => `      - '--label=${key}=${value}'`)
-			.join('\n');
+			.map(([key, value]) => `--label '${`${key}=${value}`.replace(/'/g, `'\\''`)}'`)
+			.join(' ');
 
 		const params = {
 			IMAGE_REFERENCE: imageReference,
 			IMAGE_REFERENCE_LATEST: imageReferenceLatest,
+			// BuildKit layer cache, next to the image. Example: .../web-apps/beamz-backend/cache
+			CACHE_REPO: `${artifactRegistryPath}/${imageName}/cache`,
 			DOCKERFILE_PATH: dockerfileName,  // Simple path since build context is staging dir
 			LABELS: labels
 		};
@@ -747,6 +771,21 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 		this.logInfo(`Functions deployed: `, this.functions);
 	}
 
+	private vpcAnnotationsYaml(vpc?: FunctionVpcConfig): string {
+		if (!vpc)
+			return '';
+
+		const egress = vpc.egress ?? 'private-ranges-only';
+		if (egress !== 'all-traffic' && egress !== 'private-ranges-only')
+			throw new ImplementationMissingException(`vpc.egress must be all-traffic or private-ranges-only`);
+
+		const interfaces = JSON.stringify([{network: vpc.network, subnetwork: vpc.subnet}]);
+		return [
+			`        run.googleapis.com/network-interfaces: '${interfaces}'`,
+			`        run.googleapis.com/vpc-access-egress: ${egress}`,
+		].join('\n');
+	}
+
 	private async deployOneFunction(functionConfig: FunctionConfig, imageReference: string, region: string, runtimeProjectId: string) {
 		const functionName = functionConfig.name;
 		const trigger = functionConfig.trigger;
@@ -818,6 +857,7 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 			ENV_VARS: envVarsYaml,
 			SERVICE_ACCOUNT: serviceAccountYaml,
 			INVOKER_IAM_DISABLED: invokerIamDisabled(trigger),
+			VPC_ANNOTATIONS: this.vpcAnnotationsYaml(functionConfig.vpc),
 		};
 
 		const serviceYamlFile = resolve(deployDir, 'service.yaml');
@@ -915,6 +955,7 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 			ENV_VARS: envVarsYaml,
 			SERVICE_ACCOUNT: serviceAccountYaml,
 			INVOKER_IAM_DISABLED: invokerIamDisabled(functionConfig.trigger),
+			VPC_ANNOTATIONS: this.vpcAnnotationsYaml(functionConfig.vpc),
 		};
 
 		const serviceYamlFile = resolve(deployDir, 'service.yaml');

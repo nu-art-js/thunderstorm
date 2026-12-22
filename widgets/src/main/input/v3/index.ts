@@ -28,3 +28,10 @@ export type {
 	Props_TS_InputV2,
 	TemplatingProps_TS_InputV2
 } from './TS_InputV3.js';
+export {
+	credentialDomProps,
+	credentialInputProps,
+	passwordManagerDomProps,
+	passwordManagerIgnoreProps,
+} from '../password-manager.js';
+export type {CredentialField, CredentialFormType, CredentialInputProps, PasswordManagerMode} from '../password-manager.js';

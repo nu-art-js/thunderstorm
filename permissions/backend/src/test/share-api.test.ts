@@ -7,18 +7,38 @@
 import {expect} from 'chai';
 import {MemStorage} from '@nu-art/ts-common/mem-storage';
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds} from '../main/consts.js';
-import {ModuleBE_Permissions, type ShareAccessContext} from '../main/modules/ModuleBE_Permissions.js';
+import {ModuleBE_Permissions, ServiceAccountId_Bootstrap, type ShareAccessContext} from '../main/modules/ModuleBE_Permissions.js';
 
 const mod = ModuleBE_Permissions as any;
 
 describe('share API', () => {
 	describe('assertShareAccess', () => {
-		it('passes when running as service account', async () => {
+		it('passes when running as the bootstrap account', async () => {
+			await new MemStorage().init(async () => {
+				MemKey_ServiceAccountId.set(ServiceAccountId_Bootstrap);
+				MemKey_UserAccessIds.set({_self: ['sa-group-id']});
+
+				expect(() => mod.assertShareAccess({__access: {readers: [], writers: [], deleters: [], owners: []}}))
+					.to.not.throw();
+			});
+		});
+
+		it('throws for another service account without write access', async () => {
 			await new MemStorage().init(async () => {
 				MemKey_ServiceAccountId.set('test-sa');
 				MemKey_UserAccessIds.set({_self: ['sa-group-id']});
 
 				expect(() => mod.assertShareAccess({__access: {readers: [], writers: [], deleters: [], owners: []}}))
+					.to.throw('Write access required');
+			});
+		});
+
+		it('passes for another service account in writers', async () => {
+			await new MemStorage().init(async () => {
+				MemKey_ServiceAccountId.set('test-sa');
+				MemKey_UserAccessIds.set({_self: ['sa-group-id']});
+
+				expect(() => mod.assertShareAccess({__access: {readers: [], writers: ['sa-group-id'], deleters: [], owners: []}}))
 					.to.not.throw();
 			});
 		});
@@ -98,11 +118,10 @@ describe('share API', () => {
 			});
 		});
 
-		it('builds $addToSet for all five access keys', () => {
+		it('builds $addToSet for every access key', () => {
 			const ctx: ShareAccessContext = {
 				readers: ['r1'],
 				writers: ['w1'],
-				creators: ['c1'],
 				deleters: ['d1'],
 				owners: ['o1'],
 			};
@@ -111,7 +130,6 @@ describe('share API', () => {
 			expect(result).to.deep.equal({
 				'__access.readers': {$each: ['r1']},
 				'__access.writers': {$each: ['w1']},
-				'__access.creators': {$each: ['c1']},
 				'__access.deleters': {$each: ['d1']},
 				'__access.owners': {$each: ['o1']},
 			});

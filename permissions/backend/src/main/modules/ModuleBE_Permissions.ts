@@ -1,4 +1,4 @@
-import {_keys, ApiException, asDispatchKey, BadImplementationException, batchActionParallel, Dispatcher, filterDuplicates, filterInstances, flatArray, Module, OnDispatch, UniqueId} from '@nu-art/ts-common';
+import {_keys, ApiException, asDispatchKey, BadImplementationException, batchActionParallel, currentTimeMillis, Dispatcher, exists, filterDuplicates, filterInstances, flatArray, Module, OnDispatch, UniqueId} from '@nu-art/ts-common';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
 import type {DB_Prototype} from '@nu-art/db-api-shared';
 import {hashToUniqueId, stringToUniqueId} from '@nu-art/db-api-shared';
@@ -30,7 +30,7 @@ import {
 import {graph_ProjectSetup, projectSetupReaches} from '@nu-art/action-processor-backend';
 import {ModuleBE_PermissionScopeDB} from '../_entity/permission-scope/ModuleBE_PermissionScopeDB.js';
 import {ModuleBE_UserPermissionsDB} from '../_entity/user-permissions/ModuleBE_UserPermissionsDB.js';
-import type {OnAccessGroupChanged} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
+import type {AccessGroupChange, OnAccessGroupChanged} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
 import {ModuleBE_AccessGroupDB} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
 import {
 	MemKey_FirestoreTransaction,
@@ -38,12 +38,25 @@ import {
 	registerTransactionPreClose,
 	type TransactionWrapper,
 } from '@nu-art/firebase-backend';
-import {MemKey_ServiceAccountId, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
-import {type AccessContextResolver, wireDocumentAccess} from '../document-access-enforcement.js';
+import {MemKey_CallerAccessBound, MemKey_ServiceAccountId, MemKey_SessionExtraReaders, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
+import {ModuleBE_PermissionsAssert} from './ModuleBE_PermissionsAssert.js';
+import {type AccessContextResolver, wireDocumentAccess, withDocumentAccessBypass} from '../document-access-enforcement.js';
+import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
 import {DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
 import {HttpCodes} from '@nu-art/api-types';
-import {developerAdminGroupIds, developerRunActionsScopeId, groupsMissingDeveloperRunActions, permissionsAdminScopeEntries, scopeEntriesForDefinedGroup, shouldStampDeveloperAdminGroups} from '../developer-admin-scope.js';
+import {dispatcher_readerRemoving, type ShareTargetApprover, type ShareTargetRequest} from '../document-share-events.js';
+import {dispatcher_accountAccessChanged} from '../access-change-events.js';
+import {
+	developerAdminGroupIds,
+	developerRunActionsScopeId,
+	groupsMissingDeveloperRunActions,
+	missingPermissionsAdminScopeValues,
+	permissionsAdminScopeEntries,
+	retainDeclaredGroupMembers,
+	scopeEntriesForDefinedGroup,
+	shouldStampDeveloperAdminGroups
+} from '../developer-admin-scope.js';
 
 export type ShareAccessContext = Partial<DocumentAccessInner>;
 
@@ -97,6 +110,10 @@ type SAAccessIdCacheEntry = { value: ScopedAccessIds; expiresAt: number };
 // Global default SA access-id cache TTL (used when a SA declares no directive).
 const DefaultSAAccessIdCacheTtlMs = 60_000;
 
+/** Order-free form of an account's access ids. Example: `{self: [b, a]}` and `{self: [a, b]}` give the same key. */
+const accessIdsKey = (accessIds: ScopedAccessIds | undefined): string =>
+	Object.keys(accessIds ?? {}).sort().map(scope => `${scope}:${[...(accessIds![scope] ?? [])].sort().join(',')}`).join('|');
+
 // --- Well-known group IDs ---
 
 export const GroupId_AppDefault = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/default');
@@ -120,6 +137,7 @@ const PreCloseKey_PermissionsRematerialize = 'permissions.rematerialize';
 
 type PermissionsTxDirty = {
 	groups: Set<UniqueId>;
+	members: Set<UniqueId>;
 	accounts: Set<UniqueId>;
 };
 
@@ -136,13 +154,14 @@ class ModuleBE_Permissions_Class
 	private readonly saAccessIdCache = new Map<UniqueId, SAAccessIdCacheEntry>();
 	/** Dirty rematerialize state scoped to an open TX wrapper — never module-global. */
 	private readonly dirtyByTx = new WeakMap<TransactionWrapper, PermissionsTxDirty>();
+	private shareTargetApprover: ShareTargetApprover = () => true;
 
 	constructor() {
 		super();
 		this.setDefaultConfig({
 			serviceAccounts: {
 				[ServiceAccountId_Bootstrap]: {
-					scopes: ['permissions-ui:view', 'access-group:create', 'service-account:run'],
+					scopes: ['permissions-ui:view', 'access-group:create', 'access-group:assign-scope', 'service-account:run'],
 					enabled: true,
 					systemOnly: true,
 				}
@@ -156,7 +175,6 @@ class ModuleBE_Permissions_Class
 				__access: {
 					readers: [GroupId_PermissionsAdmin, GroupId_BootstrapServiceAccount],
 					writers: [GroupId_BootstrapServiceAccount],
-					creators: [],
 					deleters: [],
 					owners: [],
 				}
@@ -165,9 +183,8 @@ class ModuleBE_Permissions_Class
 		if (item._id === GroupId_BootstrapServiceAccount)
 			return {
 				__access: {
-					readers: [GroupId_BootstrapServiceAccount],
+					readers: [GroupId_PermissionsAdmin, GroupId_BootstrapServiceAccount],
 					writers: [GroupId_BootstrapServiceAccount],
-					creators: [],
 					deleters: [],
 					owners: [],
 				}
@@ -177,11 +194,21 @@ class ModuleBE_Permissions_Class
 			__access: {
 				readers: [GroupId_PermissionsAdmin, item._id],
 				writers: [GroupId_PermissionsAdmin],
-				creators: [],
 				deleters: [],
 				owners: [],
 			}
 		};
+	};
+
+	/**
+	 * A person who creates an access group reads, writes, deletes and owns it with permissions-admin.
+	 * A system create keeps the permissions-admin stamp. The caller is read at create time.
+	 */
+	private readonly accessGroupAccessResolver = (item: DatabaseDef_AccessGroup['uiType']): DocumentAccessFields => {
+		if (item._id === GroupId_ReadBucket || item._id === GroupId_BootstrapServiceAccount)
+			return this.permissionsAccessResolver(item);
+
+		return {__access: accessGroupCreateAccess(item._id!, creatorPersonalGroupId())};
 	};
 
 	/** Self-own + bootstrap SA — stamped at account create under auth SA context. */
@@ -192,29 +219,41 @@ class ModuleBE_Permissions_Class
 				owners: [personalGroupId],
 				readers: [personalGroupId, GroupId_BootstrapServiceAccount],
 				writers: [personalGroupId, GroupId_BootstrapServiceAccount],
-				creators: [],
 				deleters: [GroupId_BootstrapServiceAccount],
 			}
 		};
 	};
 
 	/** Scoped to accountId — owner must delete superseded rows on session reissue/rotate. */
-	private readonly sessionAccessResolver = (item: DatabaseDef_Session['uiType']): DocumentAccessFields => {
+	private readonly sessionAccessResolver = async (item: DatabaseDef_Session['uiType']): Promise<DocumentAccessFields> => {
 		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(item.accountId!);
+		const extraReaders = filterDuplicates([...MemKey_SessionExtraReaders.get([]), ...await this.linkedSessionExtraReaders(item, personalGroupId)]);
 		return {
 			__access: {
 				owners: [personalGroupId],
-				readers: [personalGroupId, GroupId_BootstrapServiceAccount],
+				readers: [personalGroupId, GroupId_BootstrapServiceAccount, ...extraReaders],
 				writers: [personalGroupId, GroupId_BootstrapServiceAccount],
-				creators: [],
 				deleters: [personalGroupId, GroupId_BootstrapServiceAccount],
 			}
 		};
 	};
 
+	/**
+	 * The extra readers of the session a refresh replaces. A refresh writes a new row, so without this they would be lost.
+	 * Example: Erin's sign-in to Alice's connection refreshes, and Alice still reads the new row.
+	 */
+	private async linkedSessionExtraReaders(item: DatabaseDef_Session['uiType'], personalGroupId: UniqueId): Promise<UniqueId[]> {
+		if (!item.linkedSessionId)
+			return [];
+
+		const linked = await ModuleBE_SessionDB.query.uniqueUnmanipulated(item.linkedSessionId as DatabaseDef_Session['id']) as {__access?: DocumentAccessInner} | undefined;
+		const base = new Set<string>([personalGroupId, GroupId_BootstrapServiceAccount, GroupId_PermissionsAdmin]);
+		return (linked?.__access?.readers ?? []).filter(id => !base.has(id));
+	}
+
 	protected init() {
 		super.init();
-		this.setAccessContextResolver(ModuleBE_AccessGroupDB, this.permissionsAccessResolver);
+		this.setAccessContextResolver(ModuleBE_AccessGroupDB, this.accessGroupAccessResolver);
 		this.setAccessContextResolver(ModuleBE_PermissionScopeDB, this.permissionsAccessResolver);
 		this.setAccessContextResolver(ModuleBE_UserPermissionsDB, this.permissionsAccessResolver);
 		this.setAccessContextResolver(ModuleBE_AccountDB, this.accountAccessResolver);
@@ -272,8 +311,69 @@ class ModuleBE_Permissions_Class
 		return dbModule.collection;
 	}
 
+	// --- Reader shares: one id in a row's __access.readers is the whole record ---
+
+	/** Default allows every target. The app replaces it to restrict who a row may be shared with. */
+	setShareTargetApprover(approver: ShareTargetApprover): void {
+		this.shareTargetApprover = approver;
+	}
+
+	/** Caller must write or own the row. Adds `groupId` to the row's readers. */
+	async shareReader(dbKey: string, id: UniqueId, groupId: UniqueId): Promise<void> {
+		const {mongoCol} = await this.loadRowForReaderChange(dbKey, id, groupId, 'share');
+		await this.updateReaders(mongoCol, dbKey, id, {$addToSet: {'__access.readers': groupId}});
+		await this.stampCollectionAccessChange(dbKey, groupId);
+	}
+
+	/** Caller must write or own the row. `__onReaderRemoving` is awaited, then `groupId` leaves the row's readers. */
+	async unshareReader(dbKey: string, id: UniqueId, groupId: UniqueId): Promise<void> {
+		const {mongoCol} = await this.loadRowForReaderChange(dbKey, id, groupId, 'unshare');
+		await dispatcher_readerRemoving.dispatchModuleAsync({dbKey, id, groupIds: [groupId]});
+		await this.updateReaders(mongoCol, dbKey, id, {$pull: {'__access.readers': groupId}});
+		await this.stampCollectionAccessChange(dbKey, groupId);
+	}
+
+	private async loadRowForReaderChange(dbKey: string, id: UniqueId, groupId: UniqueId, action: ShareTargetRequest['action']) {
+		this.assertNotSystemShare();
+		const dbModule = this.resolveDbModule(dbKey);
+		const mongoCol = this.assertMongoCollection(dbModule);
+		const entity = await dbModule.query.unique(id);
+		if (!entity)
+			throw HttpCodes._4XX.NOT_FOUND(`Entity not found: ${dbKey}/${id}`);
+
+		this.assertCallerWritesRow(entity);
+		if (!await this.shareTargetApprover({action, dbKey, id, groupId}))
+			throw HttpCodes._4XX.FORBIDDEN(`Share target refused: ${groupId}`);
+
+		return {entity, mongoCol};
+	}
+
+	/** Share and unshare act for a caller, never in the bootstrap system context. */
+	private assertNotSystemShare(): void {
+		if (MemKey_ServiceAccountId.get('') === ServiceAccountId_Bootstrap)
+			throw HttpCodes._4XX.FORBIDDEN('Reader shares never run in a system context');
+	}
+
+	private assertCallerWritesRow(entity: Record<string, any>): void {
+		const callerIds = filterDuplicates(Object.values(MemKey_UserAccessIds.get({})).flat());
+		const access: Partial<DocumentAccessInner> | undefined = entity.__access;
+		const canWrite = access?.writers?.some(id => callerIds.includes(id))
+			|| access?.owners?.some(id => callerIds.includes(id));
+
+		if (!canWrite)
+			throw HttpCodes._4XX.FORBIDDEN('Write access required to share a document');
+	}
+
+	/** The row's `__updated` moves too, so a browser that still reads it gets the new readers on its next delta sync. */
+	private async updateReaders(mongoCol: MongoCollection<any>, dbKey: string, id: UniqueId, update: Record<string, any>): Promise<void> {
+		const result = await mongoCol.mongoCollection.updateOne({_id: id} as any, {...update, $set: {__updated: currentTimeMillis()}});
+		if (result.matchedCount === 0)
+			throw HttpCodes._4XX.NOT_FOUND(`Entity disappeared during share: ${dbKey}/${id}`);
+	}
+
+	/** Only the bootstrap account skips the check. Every other service account needs write access like a user. */
 	private assertShareAccess(entity: Record<string, any>): void {
-		if (MemKey_ServiceAccountId.peak())
+		if (MemKey_ServiceAccountId.get('') === ServiceAccountId_Bootstrap)
 			return;
 
 		const scopedDict = MemKey_UserAccessIds.peak();
@@ -374,6 +474,8 @@ class ModuleBE_Permissions_Class
 			this.logDebug(`__onUserLogin: resolveAdditionalGroupMemberships done`);
 			await this.ensureDeveloperScopeOnAdminGroups();
 			this.logDebug(`__onUserLogin: ensureDeveloperScopeOnAdminGroups done`);
+			await this.ensurePermissionsAdminScopeValues();
+			this.logDebug(`__onUserLogin: ensurePermissionsAdminScopeValues done`);
 			await this.scheduleAccountPermissionsRefresh(account._id);
 			this.logDebug(`__onUserLogin: scheduleAccountPermissionsRefresh done`);
 		});
@@ -383,21 +485,20 @@ class ModuleBE_Permissions_Class
 	async __onAccountDeleted(account: DB_Account) {
 		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, async () => {
 			const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id);
-			const personalGroup = await ModuleBE_AccessGroupDB.query.unique(personalGroupId);
-			if (personalGroup)
-				await ModuleBE_AccessGroupDB.delete.unique(personalGroupId);
-
 			const userPermId = stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(account._id);
-			const userPerm = await ModuleBE_UserPermissionsDB.query.unique(userPermId);
-			if (userPerm)
-				await ModuleBE_UserPermissionsDB.delete.unique(userPermId);
-
-			const allGroups = await ModuleBE_AccessGroupDB.query.where({});
-			const groupsContainingUser = allGroups.filter(g => g.members.includes(personalGroupId));
-			for (const group of groupsContainingUser) {
-				group.members = group.members.filter(m => m !== personalGroupId);
-				await ModuleBE_AccessGroupDB.set.item(group);
-			}
+			const [personalGroup, userPerm, parents] = await Promise.all([
+				ModuleBE_AccessGroupDB.query.unique(personalGroupId),
+				ModuleBE_UserPermissionsDB.query.unique(userPermId),
+				ModuleBE_AccessGroupDB.query.unManipulatedQuery({where: {members: {$ac: personalGroupId}}}),
+			]);
+			const released = parents
+				.filter(group => group._id !== personalGroupId)
+				.map(group => ({...group, members: group.members.filter(memberId => memberId !== personalGroupId)}));
+			await Promise.all([
+				personalGroup ? ModuleBE_AccessGroupDB.delete.unique(personalGroupId) : undefined,
+				userPerm ? ModuleBE_UserPermissionsDB.delete.unique(userPermId) : undefined,
+				released.length > 0 ? ModuleBE_AccessGroupDB.set.all(released) : undefined,
+			]);
 		});
 	}
 
@@ -503,20 +604,20 @@ class ModuleBE_Permissions_Class
 	 * registration stamping the new account's access ids into an enclosing SA context)
 	 * cannot 403 the write — including deferred TX preClose rematerialize.
 	 */
-	async recomputePermissionsForUsers(accountIds: UniqueId[]): Promise<void> {
+	async recomputePermissionsForUsers(accountIds: UniqueId[], allGroups?: readonly DB_AccessGroup[]): Promise<void> {
 		if (!accountIds.length)
 			return;
 
-		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.recomputePermissionsForUsersUnderBootstrap(accountIds));
+		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.recomputePermissionsForUsersUnderBootstrap(accountIds, allGroups));
 	}
 
-	private async recomputePermissionsForUsersUnderBootstrap(accountIds: UniqueId[]): Promise<void> {
-		const allGroups = await ModuleBE_AccessGroupDB.query.where({});
-		this.logDebug(`[FIRST_USER] recomputePermissionsForUsers: accountIds=${JSON.stringify(accountIds)}, allGroups=${allGroups.length}`);
+	private async recomputePermissionsForUsersUnderBootstrap(accountIds: UniqueId[], allGroups?: readonly DB_AccessGroup[]): Promise<void> {
+		const groups = allGroups ?? await ModuleBE_AccessGroupDB.query.where({});
+		this.logDebug(`[FIRST_USER] recomputePermissionsForUsers: accountIds=${JSON.stringify(accountIds)}, allGroups=${groups.length}`);
 
 		const entitiesToUpsert: DB_UserPermissions[] = await Promise.all(accountIds.map(async accountId => {
 			const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(accountId);
-			const {scopeEntries, accessIds} = await this.materializeFromGroups(personalGroupId, allGroups);
+			const {scopeEntries, accessIds} = await this.materializeFromGroups(personalGroupId, groups);
 			this.logDebug(`[FIRST_USER] materialized for ${accountId}: scopes=${scopeEntries.length}, accessIds=${JSON.stringify(accessIds)}`);
 			return {
 				_id: stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(accountId),
@@ -525,8 +626,60 @@ class ModuleBE_Permissions_Class
 			} as DB_UserPermissions;
 		}));
 
-		if (entitiesToUpsert.length > 0)
-			await ModuleBE_UserPermissionsDB.set.all(entitiesToUpsert);
+		await this.writeUserPermissions(entitiesToUpsert);
+	}
+
+	/**
+	 * Writes materialized rows. Each keeps its stored change stamps; a row whose access ids differ from the stored ones gets `accessChangedAt`.
+	 * Then `__onAccountAccessChanged` for those accounts.
+	 * Example: Harel leaves Nu-Art, his ids lose the Nu-Art group, so his row gets `accessChangedAt` and his browser full-syncs.
+	 */
+	private async writeUserPermissions(rows: DB_UserPermissions[]): Promise<void> {
+		if (rows.length === 0)
+			return;
+
+		const stored = filterInstances(await ModuleBE_UserPermissionsDB.query.all(rows.map(row => row._id)));
+		const storedById = new Map(stored.map(row => [row._id, row]));
+		const at = currentTimeMillis();
+		const changed: UniqueId[] = [];
+		for (const row of rows) {
+			const previous = storedById.get(row._id);
+			if (previous?.collectionAccessChangedAt)
+				row.collectionAccessChangedAt = previous.collectionAccessChangedAt;
+
+			if (previous && accessIdsKey(previous.accessIds) === accessIdsKey(row.accessIds)) {
+				if (exists(previous.accessChangedAt))
+					row.accessChangedAt = previous.accessChangedAt;
+				continue;
+			}
+
+			row.accessChangedAt = at;
+			changed.push(row._id);
+		}
+
+		await ModuleBE_UserPermissionsDB.set.all(rows);
+		if (changed.length > 0)
+			await dispatcher_accountAccessChanged.dispatchModuleAsync({accountIds: changed, at});
+	}
+
+	/**
+	 * A row of `dbKey` was shared with, or unshared from, `groupId`. Every account in that group gets the collection stamp.
+	 * Example: Adam unshares Work Cursor from Nu-Art, so Harel's `mcp-clients` stamp moves and his browser re-downloads that collection.
+	 */
+	private async stampCollectionAccessChange(dbKey: string, groupId: UniqueId): Promise<void> {
+		// Bookkeeping after the caller's share or unshare passed its checks: permission rows are written by the system only.
+		await this.runAsSystemContext([], async () => {
+			const allGroups = await ModuleBE_AccessGroupDB.query.where({});
+			const accountIds = this.affectedAccountIds({groupIds: [groupId], memberIds: []}, allGroups);
+			if (accountIds.length === 0)
+				return;
+
+			const at = currentTimeMillis();
+			const rows = filterInstances(await ModuleBE_UserPermissionsDB.query.all(accountIds.map(id => stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(id))));
+			rows.forEach(row => row.collectionAccessChangedAt = {...row.collectionAccessChangedAt, [dbKey]: at});
+			await ModuleBE_UserPermissionsDB.set.all(rows);
+			await dispatcher_accountAccessChanged.dispatchModuleAsync({accountIds: rows.map(row => row._id), dbKeys: [dbKey], at});
+		});
 	}
 
 	async recomputePermissionsForAllUsers(): Promise<void> {
@@ -549,11 +702,11 @@ class ModuleBE_Permissions_Class
 				} as DB_UserPermissions;
 			}));
 
-			await ModuleBE_UserPermissionsDB.set.all(entitiesToUpsert);
+			await this.writeUserPermissions(entitiesToUpsert);
 		});
 	}
 
-	private async materializeFromGroups(personalGroupId: UniqueId, allGroups: DB_AccessGroup[]): Promise<{ scopeEntries: string[]; accessIds: ScopedAccessIds }> {
+	private async materializeFromGroups(personalGroupId: UniqueId, allGroups: readonly DB_AccessGroup[]): Promise<{ scopeEntries: string[]; accessIds: ScopedAccessIds }> {
 		const personalGroup = allGroups.find(g => g._id === personalGroupId);
 		const accessIds: ScopedAccessIds = {
 			[AccessScope_Self]: [personalGroupId],
@@ -588,47 +741,89 @@ class ModuleBE_Permissions_Class
 
 	// --- Access group change handler ---
 
-	async __onAccessGroupChanged(changedGroupIds: UniqueId[]): Promise<void> {
+	async __onAccessGroupChanged(changedGroupIds: UniqueId[], change?: AccessGroupChange): Promise<void> {
 		// Single correctness mechanism for immutable SAs: clearing the cache here
 		// forces every SA (including immutable ones with no time expiry) to
 		// re-materialize its access-ids on the next resolve.
 		this.logDebug(`__onAccessGroupChanged: clearing SA access-id cache (${this.saAccessIdCache.size} entries) for ${changedGroupIds.length} changed groups`);
 		this.saAccessIdCache.clear();
-		await this.scheduleGroupPermissionsRefresh(changedGroupIds);
+		await this.scheduleGroupPermissionsRefresh(change ?? {groupIds: changedGroupIds, memberIds: []});
 	}
 
 	async rematerializeForGroups(changedGroupIds: UniqueId[]): Promise<void> {
-		const affectedAccountIds = await this.resolveAffectedAccountIds(changedGroupIds);
+		await this.rematerializeForChange({groupIds: changedGroupIds, memberIds: []});
+	}
+
+	private async rematerializeForChange(change: AccessGroupChange): Promise<void> {
+		const affectedAccountIds = await this.resolveAffectedAccountIds(change);
 		if (affectedAccountIds.length > 0)
 			await this.recomputePermissionsForUsers(affectedAccountIds);
 	}
 
-	private async resolveAffectedAccountIds(changedGroupIds: UniqueId[]): Promise<UniqueId[]> {
-		if (!changedGroupIds.length)
+	/**
+	 * Accounts whose reachable groups change.
+	 * Under a changed group: every account that reaches it. Example: a scope added to X recomputes all of X's members.
+	 * Under a changed member: only accounts that are, or reach, that member. Example: `sa` joins X, so X's other members stay.
+	 */
+	private affectedAccountIds(change: AccessGroupChange, allGroups: readonly DB_AccessGroup[]): UniqueId[] {
+		if (!change.groupIds.length && !change.memberIds.length)
 			return [];
 
-		const allGroups = await ModuleBE_AccessGroupDB.query.where({});
-		const userGroups = allGroups.filter(g => g.type === 'user');
+		const changed = new Set(change.groupIds);
+		const members = new Set(change.memberIds);
 		const affectedAccountIds: UniqueId[] = [];
-		for (const personalGroup of userGroups) {
+		for (const personalGroup of allGroups) {
+			if (personalGroup.type !== 'user')
+				continue;
+
+			if (members.has(personalGroup._id)) {
+				affectedAccountIds.push(personalGroup._id);
+				continue;
+			}
+
 			const reachable = this.walkGroupGraphUp(personalGroup._id, allGroups);
-			const isAffected = reachable.some(g => changedGroupIds.includes(g._id));
-			if (isAffected)
+			if (reachable.some(group => changed.has(group._id) || members.has(group._id)))
 				affectedAccountIds.push(personalGroup._id);
 		}
 		return affectedAccountIds;
 	}
 
-	private async scheduleGroupPermissionsRefresh(changedGroupIds: UniqueId[]): Promise<void> {
+	private async resolveAffectedAccountIds(change: AccessGroupChange): Promise<UniqueId[]> {
+		if (!change.groupIds.length && !change.memberIds.length)
+			return [];
+
+		const allGroups = await this.loadGroupGraph();
+		return this.affectedAccountIds(change, allGroups);
+	}
+
+	/**
+	 * Every access group, read as bootstrap.
+	 * Who to recompute must not depend on the caller. Example: a human saving a job's access cannot read the job's personal group.
+	 */
+	private async loadGroupGraph(): Promise<DB_AccessGroup[]> {
+		return this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => ModuleBE_AccessGroupDB.query.where({}));
+	}
+
+	private async scheduleGroupPermissionsRefresh(change: AccessGroupChange): Promise<void> {
 		const wrapper = MemStorage.getStore() ? MemKey_FirestoreTransaction.peak() : undefined;
 		if (!wrapper?.active) {
-			await this.rematerializeForGroups(changedGroupIds);
+			await this.rematerializeForChange(change);
 			return;
 		}
 
 		const dirty = this.getOrCreateTxDirty(wrapper);
-		changedGroupIds.forEach(id => dirty.groups.add(id));
-		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerialize(wrapper));
+		change.groupIds.forEach(id => dirty.groups.add(id));
+		change.memberIds.forEach(id => dirty.members.add(id));
+		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerializeAsSystem(wrapper));
+	}
+
+	/**
+	 * The pre-close drain runs in whatever context opened the TX.
+	 * Example: a member deletes their circle row; the circle group changes as bootstrap, but the TX belongs to the member,
+	 * whose scopes cannot elevate to bootstrap. The recompute is permissions' own bookkeeping, so it runs as the system.
+	 */
+	private flushDirtyRematerializeAsSystem(wrapper: TransactionWrapper): Promise<void> {
+		return this.runAsSystemContext([], () => this.flushDirtyRematerialize(wrapper));
 	}
 
 	private async scheduleAccountPermissionsRefresh(accountId: UniqueId): Promise<void> {
@@ -640,13 +835,13 @@ class ModuleBE_Permissions_Class
 
 		const dirty = this.getOrCreateTxDirty(wrapper);
 		dirty.accounts.add(accountId);
-		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerialize(wrapper));
+		await registerTransactionPreClose(PreCloseKey_PermissionsRematerialize, () => this.flushDirtyRematerializeAsSystem(wrapper));
 	}
 
 	private getOrCreateTxDirty(wrapper: TransactionWrapper): PermissionsTxDirty {
 		let dirty = this.dirtyByTx.get(wrapper);
 		if (!dirty) {
-			dirty = {groups: new Set(), accounts: new Set()};
+			dirty = {groups: new Set(), members: new Set(), accounts: new Set()};
 			this.dirtyByTx.set(wrapper, dirty);
 		}
 		return dirty;
@@ -659,14 +854,17 @@ class ModuleBE_Permissions_Class
 			return;
 
 		const accountIds = new Set(dirty.accounts);
-		if (dirty.groups.size)
-			(await this.resolveAffectedAccountIds([...dirty.groups])).forEach(id => accountIds.add(id));
+		if (!dirty.groups.size && !dirty.members.size && accountIds.size === 0)
+			return;
+
+		const allGroups = await this.loadGroupGraph();
+		this.affectedAccountIds({groupIds: [...dirty.groups], memberIds: [...dirty.members]}, allGroups).forEach(id => accountIds.add(id));
 
 		if (accountIds.size)
-			await this.recomputePermissionsForUsers([...accountIds]);
+			await this.recomputePermissionsForUsers([...accountIds], allGroups);
 	}
 
-	private walkGroupGraphUp(startGroupId: UniqueId, allGroups: DB_AccessGroup[]): DB_AccessGroup[] {
+	private walkGroupGraphUp(startGroupId: UniqueId, allGroups: readonly DB_AccessGroup[]): DB_AccessGroup[] {
 		const visited = new Set<UniqueId>();
 		const queue: UniqueId[] = [startGroupId];
 		const result: DB_AccessGroup[] = [];
@@ -717,6 +915,95 @@ class ModuleBE_Permissions_Class
 			..._keys(scopeMaxIdx).map(k => `${k}:${scopeMaxIdx[k].value}`),
 			...filterDuplicates(unregistered),
 		];
+	}
+
+	// --- Bounding a caller by another account ---
+
+	/**
+	 * Load this caller's permissions the way the request did, then apply the bound again when one was set.
+	 * A room group granted during this request is invisible until this runs in the request's own store.
+	 */
+	async reloadCallerAccess(): Promise<void> {
+		await ModuleBE_PermissionsAssert.LoadPermissionsMiddleware();
+		const bound = MemKey_CallerAccessBound.peak();
+		if (!bound)
+			return;
+
+		await this.boundCallerAccessBy(bound.accountId, bound.exemptGroupIds);
+	}
+
+	/**
+	 * Limit this request to what another account may also reach.
+	 * Access ids: keep those the bounding account holds, plus the caller's own personal ids and the `exemptGroupIds` the caller holds. Nothing is added.
+	 * Scopes: cap each at the bounding account's value. Drop a scope it lacks. Keep scopes the exempt groups grant.
+	 * Example: a job holds knowledge readers [A, B] and the person signed in holds A only, so the request runs with [A].
+	 * Example: the job holds `tasks:write`, the person `tasks:read`, so the request has `tasks:read`.
+	 */
+	async boundCallerAccessBy(boundingAccountId: UniqueId, exemptGroupIds: UniqueId[] = []): Promise<void> {
+		MemKey_CallerAccessBound.set({accountId: boundingAccountId, exemptGroupIds});
+		const boundingId = stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(boundingAccountId);
+		// Consented unmanipulated read: the bounding row belongs to another account, so the caller's filter cannot see it.
+		const bounding = await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(boundingId);
+		const current = MemKey_UserAccessIds.get({});
+		const exempt = new Set<string>([...(current[AccessScope_Self] ?? []), ...exemptGroupIds]);
+		const allowed = new Set<string>(Object.values(bounding?.accessIds ?? {}).flat());
+
+		const accessIds: ScopedAccessIds = {};
+		for (const key of _keys(current)) {
+			const kept = (current[key] ?? []).filter(id => exempt.has(id) || allowed.has(id));
+			if (kept.length)
+				accessIds[key] = kept;
+		}
+		MemKey_UserAccessIds.set(accessIds);
+
+		// Only an exempt group the caller holds grants its scopes. Example: a job without Record usage gains nothing from usage-create.
+		const held = new Set<string>(Object.values(current).flat());
+		const exemptScopes = await this.scopeEntriesOfGroups(exemptGroupIds.filter(id => held.has(id)));
+		const capped = this.capScopeEntries(MemKey_UserScopePermissions.get([]), bounding?.scopeEntries ?? []);
+		MemKey_UserScopePermissions.set(filterDuplicates([...capped, ...exemptScopes]));
+	}
+
+	/** Scope entries the given groups carry directly, as `key:value` strings. */
+	private async scopeEntriesOfGroups(groupIds: UniqueId[]): Promise<string[]> {
+		if (!groupIds.length)
+			return [];
+
+		const typedIds = groupIds.map(id => stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(id));
+		// Consented unmanipulated read: the exempt groups are the caller's own, read by id only to learn their scopes.
+		const groups = filterInstances(await Promise.all(typedIds.map(id => ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(id))));
+		const scopeIds = filterDuplicates(groups.flatMap(group => group.scopeEntries ?? []));
+		return scopeIds.length ? this.resolveScopeIdsToStrings(scopeIds) : [];
+	}
+
+	/**
+	 * Each entry at most the bound's value for that scope key.
+	 * Example: entries `['tasks:write']`, bound `['tasks:read']` gives `['tasks:read']`. Bound `[]` gives `[]`.
+	 * An unregistered scope (no value order) is kept only when the bound has the same entry.
+	 */
+	private capScopeEntries(entries: string[], bound: string[]): string[] {
+		const boundSet = new Set(bound);
+		const result: string[] = [];
+		for (const entry of entries) {
+			const split = entry.lastIndexOf(':');
+			const key = entry.substring(0, split);
+			const value = entry.substring(split + 1);
+			const values = getPermissionScopeValues(key);
+			if (!values) {
+				if (boundSet.has(entry))
+					result.push(entry);
+				continue;
+			}
+
+			const boundIdx = Math.max(-1, ...bound
+				.filter(boundEntry => boundEntry.startsWith(key + ':'))
+				.map(boundEntry => values.indexOf(boundEntry.substring(key.length + 1))));
+			const valueIdx = values.indexOf(value);
+			if (boundIdx === -1 || valueIdx === -1)
+				continue;
+
+			result.push(`${key}:${values[Math.min(valueIdx, boundIdx)]}`);
+		}
+		return filterDuplicates(result);
 	}
 
 	// --- Service account elevation ---
@@ -847,6 +1134,7 @@ class ModuleBE_Permissions_Class
 		return [
 			'permissions-ui:view',
 			'access-group:create',
+			'access-group:assign-scope',
 			`${PermissionScope_ServiceAccount.key}:run`,
 		];
 	}
@@ -877,18 +1165,35 @@ class ModuleBE_Permissions_Class
 	// --- Bootstrap: ensure service account access group ---
 
 	private async ensureBootstrapSAAccessGroup() {
-		const existing = await ModuleBE_AccessGroupDB.query.unique(GroupId_BootstrapServiceAccount);
-		if (existing)
+		const existing = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(GroupId_BootstrapServiceAccount) as (DB_AccessGroup & { __access?: DocumentAccessInner }) | undefined;
+		if (!existing) {
+			await ModuleBE_AccessGroupDB.create.item({
+				_id: GroupId_BootstrapServiceAccount,
+				type: 'service-account',
+				key: ServiceAccountId_Bootstrap,
+				label: 'Bootstrap Admin (SA)',
+				members: [],
+			});
+			this.logInfoBold('Created bootstrap service account access group');
+			return;
+		}
+
+		const readers = existing.__access?.readers ?? [];
+		if (readers.includes(GroupId_PermissionsAdmin))
 			return;
 
-		await ModuleBE_AccessGroupDB.create.item({
-			_id: GroupId_BootstrapServiceAccount,
-			type: 'service-account',
-			key: ServiceAccountId_Bootstrap,
-			label: 'Bootstrap Admin (SA)',
-			members: [],
-		});
-		this.logInfoBold('Created bootstrap service account access group');
+		// A normal save copies the old access and drops this change. The bypass keeps the new readers.
+		const next = {
+			...existing,
+			__access: {
+				readers: filterDuplicates([...readers, GroupId_PermissionsAdmin]),
+				writers: existing.__access?.writers?.length ? existing.__access.writers : [GroupId_BootstrapServiceAccount],
+				deleters: existing.__access?.deleters ?? [],
+				owners: existing.__access?.owners ?? [],
+			},
+		};
+		await withDocumentAccessBypass(() => ModuleBE_AccessGroupDB.set.item(next as DB_AccessGroup));
+		this.logInfoBold('Permissions Admin can read the bootstrap service account group');
 	}
 
 	private async ensureServiceAccountAccessGroups() {
@@ -1021,6 +1326,25 @@ class ModuleBE_Permissions_Class
 			await ModuleBE_AccessGroupDB.set.all(dirty);
 	}
 
+	/**
+	 * A scope value added to Permissions Admin after the group was stored reaches it on the next sign-in.
+	 * Example: collection:upgrade reaches a deployment whose setup ran before that scope existed.
+	 */
+	async ensurePermissionsAdminScopeValues() {
+		const admin = await ModuleBE_AccessGroupDB.query.unique(GroupId_PermissionsAdmin);
+		const missing = missingPermissionsAdminScopeValues(admin);
+		if (!admin || missing.length === 0)
+			return;
+
+		const entities = missing.map(({key, value}) => ({_id: permissionScopeId(key, value), key, value}));
+		await ModuleBE_PermissionScopeDB.set.all(entities);
+		await ModuleBE_AccessGroupDB.set.item({
+			...admin,
+			scopeEntries: filterDuplicates([...(admin.scopeEntries ?? []), ...entities.map(entity => entity._id)]),
+		});
+		this.logInfoBold(`Permissions Admin gained ${entities.map(({key, value}) => `${key}:${value}`).join(', ')}`);
+	}
+
 	private async ensurePermissionsAdminGroup() {
 		const scopeEntries = permissionsAdminScopeEntries();
 
@@ -1054,12 +1378,13 @@ class ModuleBE_Permissions_Class
 		const existing = filterInstances(await ModuleBE_AccessGroupDB.query.all(entries.map(e => e.groupId)));
 		const existingMap = new Map(existing.map(g => [g._id, g]));
 
+		const definedGroupIds = new Set(entries.map(entry => entry.groupId));
 		const items = entries.map(e => {
 			const existingGroup = existingMap.get(e.groupId);
 			const declaredMemberIds = (e.def.memberKeys ?? []).map(key =>
 				hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>(`group/${key}`)
 			);
-			const mergedMembers = filterDuplicates([...declaredMemberIds, ...(existingGroup?.members ?? [])]);
+			const mergedMembers = retainDeclaredGroupMembers(declaredMemberIds, existingGroup?.members, definedGroupIds);
 			return {
 				_id: e.groupId,
 				type: 'custom' as const,

@@ -1,13 +1,18 @@
 # @nu-art/sync-env-frontend
 
-Frontend API client for sync-env (sync environment backup/restore). Uses HttpClient and sync-env-shared ApiDef; no `@nu-art/thunderstorm-*` dependency.
+## Purpose
+sync-env copies data from another environment's backup into the current one. This is the frontend package: `ModuleFE_SyncEnvV2`, the API client for the sync endpoints.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/sync-env-shared` — ApiDef_SyncEnv, types
-- `@nu-art/http-client` — HttpClient
-- `@nu-art/ts-common` — Module
+```json
+{
+  "dependencies": {
+    "@nu-art/sync-env-frontend": "?"
+  }
+}
+```
 
-## Exports
-
-- `ModuleFE_SyncEnvV2` (API caller vv1)
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get bdecb4eaebac27c6402bbd58a5c58d0b`.

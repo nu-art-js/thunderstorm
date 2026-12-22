@@ -67,6 +67,10 @@ class LogClient_Terminal_class
 		return color + (bold ? '\x1b[1m' : '');
 	}
 
+	public override writesToConsole(): boolean {
+		return true;
+	}
+
 	/**
 	 * Outputs a log message to the terminal with color formatting.
 	 *
@@ -83,7 +87,7 @@ class LogClient_Terminal_class
 		const paramsAsStrings = _logger_convertLogParamsToStrings(toLog);
 
 		const linePrefix = `${color}${prefix}${this.keepNaturalColors ? NoColor : ''}`;
-		console.log(_logger_indentNewLineBy(linePrefix, paramsAsStrings.join(' ')) + NoColor);
+		this.writeToConsole('log', _logger_indentNewLineBy(linePrefix, paramsAsStrings.join(' ')) + NoColor);
 	}
 
 	/**

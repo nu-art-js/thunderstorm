@@ -2,7 +2,7 @@ import type {UniqueId} from '@nu-art/ts-common';
 import {DB_Object, DB_ProtoSeed, DB_Prototype, VersionsDeclaration} from '@nu-art/db-api-shared';
 import type {DatabaseDef_PermissionScope} from '../permission-scope/types.js';
 
-export type AccessGroupType = 'user' | 'service-account' | 'entity' | 'custom';
+export type AccessGroupType = 'user' | 'service-account' | 'entity' | 'custom' | 'circle';
 
 export const AccessGroup_DbKey = 'permissions--access-groups';
 type DBKey = typeof AccessGroup_DbKey;

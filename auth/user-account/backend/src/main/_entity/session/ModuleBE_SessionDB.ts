@@ -46,6 +46,13 @@ export interface CollectSessionData<R extends TypedKeyValue<any, AnyPrimitive>> 
 }
 
 export const dispatch_CollectSessionData = new Dispatcher<CollectSessionData<TypedKeyValue<any, RecursiveObjectOfPrimitives>>, '__collectSessionData'>('__collectSessionData');
+
+/** A browser session was just issued. Example: password login calls create.andReturn, which calls return. */
+export interface AttachFirebaseListenerToken {
+	__attachFirebaseListenerToken(accountId: DatabaseDef_Account['id']): Promise<void>;
+}
+
+export const dispatch_attachFirebaseListenerToken = new Dispatcher<AttachFirebaseListenerToken, '__attachFirebaseListenerToken'>('__attachFirebaseListenerToken');
 export const Const_Default_SessionJWT_SecretKey = 'jwt-signer--account-session';
 
 type Config = {
@@ -217,6 +224,7 @@ export class ModuleBE_SessionDB_Class
 		return: async (dbSession: DB_Session) => {
 			const jwt = dbSession.sessionIdJwt;
 			MemKey_HttpResponse.get().setHeader(ResponseHeaderKey_JWTToken, jwt);
+			await dispatch_attachFirebaseListenerToken.dispatchModuleAsyncSerial(dbSession.accountId);
 			MemKey_SessionData.set(await JwtTools.decode(jwt));
 			MemKey_Jwt.set(jwt);
 			return jwt;
@@ -276,11 +284,12 @@ export class ModuleBE_SessionDB_Class
 					return await this.__session.refresh(dbSession);
 				}
 			},
-			// OAuth refresh_token path: access JWT may already be expired. Signature is verified;
-			// claims are re-signed as-is (no collectSessionData). Caller must have authorized via
-			// a separate credential before invoking this.
+			// OAuth refresh_token path: the login may already be expired. Signature is verified;
+			// claims are re-signed as-is (no collectSessionData). The caller has already accepted
+			// a separate credential, so a job account is re-signed here. An ordinary request still
+			// refuses to rotate a job login in shouldRefresh.
 			refreshViaExpiredJwt: {
-				byId: async (sessionId: string) => {
+				byId: async (sessionId: string, endAt?: number) => {
 					const dbSession = await this._session.query.byId(sessionId);
 					this.logInfo(`Refreshing via expired JWT for account(${dbSession.accountId}) sessionId(${dbSession._id})`);
 
@@ -288,11 +297,13 @@ export class ModuleBE_SessionDB_Class
 					if (!verified.validated)
 						throw new MUSTNeverHappenException(`JWT signature is invalid for session ${dbSession._id}`);
 
-					if (SessionKey_Account_BE.get(verified.claims).type === 'service')
-						throw new MUSTNeverHappenException(`Cannot refreshViaExpiredJwt for service account session ${dbSession._id}`);
+					const remaining = endAt === undefined ? this.config.sessionTTLms : endAt - currentTimeMillis();
+					const ttl = Math.min(this.config.sessionTTLms, remaining);
+					if (ttl <= 0)
+						throw new MUSTNeverHappenException(`Session ${dbSession._id} is already past its end`);
 
 					const {iat: _iat, exp: _exp, ...claims} = verified.claims;
-					const jwt = await this.jwtHandler.create(claims, this.config.sessionTTLms);
+					const jwt = await this.jwtHandler.create(claims, ttl);
 
 					return await this._session.save({
 						linkedSessionId: dbSession._id,

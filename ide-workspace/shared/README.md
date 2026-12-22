@@ -1,10 +1,18 @@
 # @nu-art/ide-workspace-shared
 
-Serializable layout types for the IDE workspace shell: dock edges, tool panel modes, editor split tree.
+## Purpose
+ide-workspace is meant to be a reusable IDE-style shell with dockable tool panels and a central editor area. This package holds the serializable layout types: dock edges, panel modes, tool panels, the editor split tree and the workspace state.
 
-See [ide-workspace README](../README.md) for the full spec.
+## Install
+Add the package as a dependency in your `__package.json`:
 
-## Exports
+```json
+{
+  "dependencies": {
+    "@nu-art/ide-workspace-shared": "?"
+  }
+}
+```
 
-- `DockEdge`, `PanelMode`, `ToolPanel`, `EditorTab`, `PaneNode`, `WorkspaceState`
-- `IDE_WORKSPACE_SCHEMA_VERSION`
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get 9df25d6e6cf978fba5e078484da6a021`.

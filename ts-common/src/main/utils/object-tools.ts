@@ -250,6 +250,37 @@ export function filterKeys<T extends TS_Object = TS_Object>(obj: T, keys: keyof 
 	return obj;
 }
 
+/**
+ * A shallow patch for an item. A key set to `null` deletes that property.
+ * A key that is missing or `undefined` keeps the stored value.
+ */
+export type NullDeletePatch<T> = { [K in keyof T]?: T[K] | null };
+
+/**
+ * Applies a {@link NullDeletePatch} to an item and returns a new object.
+ *
+ * `null` never lands on the result: it removes the property, so a full-document
+ * write (replace) drops the field from the stored row.
+ *
+ * @param item - The stored item; not modified
+ * @param patch - Values to set; `null` deletes, `undefined` keeps
+ * @returns A new object with the patch applied
+ */
+export function applyPatch<T extends TS_Object>(item: T, patch: NullDeletePatch<T>): T {
+	const patched: TS_Object = {...item};
+	_keys(patch).forEach(key => {
+		const value = patch[key];
+		if (value === undefined)
+			return;
+
+		if (value === null)
+			delete patched[key as string];
+		else
+			patched[key as string] = value;
+	});
+
+	return patched as T;
+}
 
 export type ScrubConfig = {
 	emptyObjects: boolean,

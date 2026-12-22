@@ -13,8 +13,31 @@ import {LogParam} from './types.js';
  * @param instance - Object to stringify
  * @returns Formatted string representation
  */
-export function _logger_logObject(instance: object): string {
-	return JSON.stringify(instance, null, 2);
+export function _logger_logObject(instance: unknown): string {
+	return _logger_stringify(instance);
+}
+
+function _logger_stringify(value: unknown): string {
+	const ancestors: object[] = [];
+	try {
+		return JSON.stringify(value, function (this: object, _key, item) {
+			if (typeof item === 'bigint')
+				return `BigInt(${item.toString()})`;
+
+			if (typeof item === 'object' && item !== null) {
+				while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this)
+					ancestors.pop();
+
+				if (ancestors.includes(item))
+					return '[Circular]';
+
+				ancestors.push(item);
+			}
+			return item;
+		}, 2);
+	} catch {
+		return String(value);
+	}
 }
 
 /**
@@ -58,7 +81,7 @@ export function _logger_convertLogParamsToStrings(params: LogParam[]): string[] 
 		if (toLog.stack)
 			return _logger_logException(toLog as Error);
 
-		return JSON.stringify(toLog as object, null, 2);
+		return _logger_stringify(toLog);
 	});
 }
 

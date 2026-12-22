@@ -17,10 +17,11 @@ describe('refactoring action lock', () => {
 		expect(refactoringActionLockKey('setup-project')).to.equal('refactoring-action--setup-project');
 		expect(refactoringActionLockKey('knowledge-access-restamp')).to.equal('refactoring-action--knowledge-access-restamp');
 		expect(refactoringActionLockKey('setup-project')).to.not.equal(refactoringActionLockKey('knowledge-access-restamp'));
+		expect(refactoringActionLockKey('maintenance.set')).to.equal('refactoring-action--maintenance-set');
 	});
 
-	it('holds the lock for the function time limit', () => {
-		expect(RefactoringActionLockTimeoutMs).to.equal(9 * Minute);
+	it('holds the lock for the Cloud Run maximum', () => {
+		expect(RefactoringActionLockTimeoutMs).to.equal(60 * Minute);
 	});
 
 	it('runs the action when this process has no Realtime Database', async () => {

@@ -66,6 +66,12 @@ const functionResourceConfigValidator = {
 	maxInstances: tsValidateOptionalAnyNumber,
 };
 
+const functionVpcValidator = {
+	network: tsValidateAnyString,
+	subnet: tsValidateAnyString,
+	egress: tsValidateOptionalAnyString,
+};
+
 // Validator for FunctionConfig
 const functionConfigValidator = {
 	name: tsValidateAnyString,
@@ -73,6 +79,7 @@ const functionConfigValidator = {
 	schedule: tsValidateOptionalAnyString,
 	serviceAccountName: tsValidateOptionalAnyString,
 	resources: tsValidateOptionalObject(functionResourceConfigValidator),
+	vpc: tsValidateOptionalObject(functionVpcValidator),
 };
 
 // Validator for functions array: accepts either string[] or FunctionConfig[]
@@ -100,6 +107,7 @@ const envFunctionOverrideValidator = {
 	schedule: tsValidateOptionalAnyString,
 	serviceAccountName: tsValidateOptionalAnyString,
 	resources: tsValidateOptionalObject(envFunctionResourceValidator),
+	vpc: tsValidateOptionalObject(functionVpcValidator),
 };
 
 const envFunctionsValidator = tsValidate_OptionalArray(

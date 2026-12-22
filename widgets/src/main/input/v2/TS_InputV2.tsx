@@ -28,6 +28,7 @@ import {
 	resolveCopyFriendlyDisabledAttrs
 } from '../copy-friendly-disabled.js';
 import {TS_InputField} from '../TS_InputField.js';
+import {passwordManagerDomProps, type CredentialFormType, type PasswordManagerMode} from '../password-manager.js';
 
 type MetaKeys = 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey';
 type InputState = {
@@ -49,6 +50,10 @@ type BaseInfraProps_TS_InputV2 = {
 	trim?: boolean;
 	autoComplete?: string;
 	spellCheck?: boolean;
+	/** Login, register, and a password-change password field set this. Every other field stays hidden from password managers. */
+	passwordManager?: PasswordManagerMode;
+	/** Dashlane form kind. Ignored fields force `other`. */
+	formType?: CredentialFormType;
 };
 export type BaseAppLevelProps_TS_InputV2 =
 	ComponentProps_Error
@@ -168,7 +173,7 @@ export class TS_InputV2
 	}
 
 	render() {
-		const {onAccept, allowAccept, showErrorTooltip, error, trim, forceAcceptKeys, focus, saveEvent, disabled, onKeyDown, leading, trailing, className, ...props} = this.props;
+		const {onAccept, allowAccept, showErrorTooltip, error, trim, forceAcceptKeys, focus, saveEvent, disabled, onKeyDown, leading, trailing, className, passwordManager, formType, ...props} = this.props;
 		const adorned = !!(leading || trailing);
 		const input = <input {...props} {...resolveCopyFriendlyDisabledAttrs(disabled)} {...convertToHTMLDataAttributes(this.props.error, 'error')} {...getErrorTooltip(this.props.error, this.props.showErrorTooltip)}
 									autoFocus={focus} ref={this.inputRef} onBlur={(event) => {
@@ -176,7 +181,7 @@ export class TS_InputV2
 			this.setState({value, focused: false});
 			props.onBlur?.(value, event);
 		}} onFocus={blurOnFocusWhenDisabled(disabled, () => this.setState({focused: true}))} name={props.name || props.id} className={_className('ts-input', disabled && 'disabled', error?.level === 'error' && 'error', !adorned && className)} value={this.state.value} onChange={this.changeValue}
-									onKeyDown={guardKeyDownWhenDisabled(disabled, this.onKeyDown)} autoComplete={props.autoComplete ? 'on' : 'off'}/>;
+									onKeyDown={guardKeyDownWhenDisabled(disabled, this.onKeyDown)} {...passwordManagerDomProps(passwordManager, props.autoComplete, formType)}/>;
 		return <TS_InputField leading={leading} trailing={trailing} className={className} disabled={!!disabled} error={error?.level === 'error'}>
 			{input}
 		</TS_InputField>;

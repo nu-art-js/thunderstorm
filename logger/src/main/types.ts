@@ -30,6 +30,9 @@ export const LogLevelOrdinal = [
 	LogLevel.Error,
 ];
 
+/** Tag BeLogged applies to lines that entered through a swapped console method. */
+export const CapturedConsoleTag = 'console';
+
 /**
  * Function type that composes the prefix string for log messages.
  *

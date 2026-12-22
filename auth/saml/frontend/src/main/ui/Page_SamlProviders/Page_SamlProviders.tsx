@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {ComponentSync, LL_H_C, LL_V_L, TS_Button} from '@nu-art/thunder-widgets';
+import {ComponentSync, LL_H_C, LL_V_L, passwordManagerIgnoreProps, TS_Button} from '@nu-art/thunder-widgets';
 import {DB_SamlProvider, UI_SamlProvider, ParsedIdpMetadata} from '@nu-art/saml-shared';
 import {ModuleFE_SamlProviderDB, OnSamlProvidersUpdated} from '../../_entity/saml-provider/ModuleFE_SamlProviderDB.js';
 import {ModuleFE_SAML} from '../../ModuleFE_SAML.js';
@@ -134,6 +134,7 @@ class Page_SamlProviders
 				<label className={'form-label'}>IdP Metadata URL</label>
 				<LL_H_C style={{gap: 'var(--space-2)'}}>
 					<input
+						{...passwordManagerIgnoreProps}
 						type={'text'}
 						placeholder={'https://accounts.google.com/o/saml2?idpid=...'}
 						value={metadataUrl}
@@ -153,6 +154,7 @@ class Page_SamlProviders
 				<div className={'form-group'}>
 					<label className={'form-label'}>Email Domain</label>
 					<input
+						{...passwordManagerIgnoreProps}
 						type={'text'}
 						placeholder={'acme.com'}
 						value={domain}
@@ -162,6 +164,7 @@ class Page_SamlProviders
 				<div className={'form-group'}>
 					<label className={'form-label'}>Label</label>
 					<input
+						{...passwordManagerIgnoreProps}
 						type={'text'}
 						placeholder={`SAML - ${domain || 'acme.com'}`}
 						value={label}

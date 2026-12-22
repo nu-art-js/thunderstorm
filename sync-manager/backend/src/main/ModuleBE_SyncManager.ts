@@ -29,7 +29,6 @@ import {
 	currentTimeMillis,
 	DB_Object,
 	dispatch_onApplicationException,
-	exists,
 	filterDuplicates,
 	filterInstances,
 	LogLevel,
@@ -40,7 +39,7 @@ import {
 	resolveContent,
 	TypedMap
 } from '@nu-art/ts-common';
-import {ModuleBE_BaseDB, RuntimeBE_ModulesDB, type PostWriteProcessingDataShape} from '@nu-art/db-api-backend';
+import {ModuleBE_BaseDB, type OnCollectionUpgraded, RuntimeBE_ModulesDB, type PostWriteProcessingDataShape} from '@nu-art/db-api-backend';
 import {graph_ProjectSetup} from '@nu-art/action-processor-backend';
 import {
 	ApiDef_SyncManager,
@@ -53,12 +52,16 @@ import {
 	isSyncApiDef,
 	SmartSync_UpToDateSync,
 	SyncDataFirebaseState,
-	SyncManagerAPI_SmartSync
+	SyncManagerAPI_SmartSync,
+	privateModuleStatePath,
+	publicModuleStatePath,
+	publicSyncDataPath as syncDataNodePath,
 } from '@nu-art/sync-manager-shared';
 import type {DatabaseDef_DeletedDoc, DB_DeletedDoc} from './deleted-doc/types.js';
 import {DBDef_DeletedDoc} from './deleted-doc/db-def.js';
 import {ApiHandler, HttpServer} from '@nu-art/http-server';
 import {syncNotificationsSuppressed, syncWriteEffect} from './sync-notifications.js';
+import {needsFullSync} from './full-sync.js';
 import {emptyWrittenSync, MemKey_WrittenSync, recordWrittenSync} from './written-sync.js';
 
 export interface OnSyncEnvCompleted {
@@ -72,6 +75,12 @@ export interface OnModuleCleanupV2 {
 export type SyncManagerBEConfig = {
 	retainDeletedCount: number
 }
+
+/** One collection written outside the module. `deleted` holds the rows removed by that write. */
+export type SyncCollectionRewrite = {
+	collection: string;
+	deleted: readonly {_id?: unknown; __created?: unknown; __updated?: unknown}[];
+};
 
 /**
  * # ModuleBE_SyncManager
@@ -90,13 +99,19 @@ export const DispatchKey_SyncBackfill = asDispatchKey('setup.sync-manager-backfi
 
 export class ModuleBE_SyncManager_Class
 	extends Module<SyncManagerBEConfig>
-	implements OnModuleCleanupV2, OnSyncEnvCompleted {
+	implements OnModuleCleanupV2, OnSyncEnvCompleted, OnCollectionUpgraded {
 
 	public collection!: MongoCollection<DatabaseDef_DeletedDoc>;
 
 	private database!: DatabaseWrapperBE;
 	private dbModules!: ModuleBE_BaseDB<any>[];
-	private resolvableFirebaseBasePath: ResolvableContent<string> = `/state/${this.getName()}`;
+	/** Private node. Holds deletedCount. Example: /state/ModuleBE_SyncManager/deletedCount */
+	private resolvableFirebaseBasePath: ResolvableContent<string> = privateModuleStatePath(this.getName());
+
+	/** Public sync stamps. Example: /public/state/ModuleBE_SyncManager/syncData */
+	private publicSyncDataPath(): string {
+		return syncDataNodePath(this.getName());
+	}
 	private deletedDocsCollectionReady = false;
 
 	constructor() {
@@ -105,8 +120,14 @@ export class ModuleBE_SyncManager_Class
 		this.setDefaultConfig({retainDeletedCount: 1000});
 	}
 
+	/** A collection upgrade writes without post-write logic. Clients pull its rows by the moved lastUpdated. */
+	async __onCollectionUpgraded(dbKey: string, lastUpdated: number) {
+		await this.bumpLastUpdated(lastUpdated, [dbKey]);
+	}
+
 	async __onSyncEnvCompleted(env: string, baseUrl: string, requiredHeaders: TypedMap<string>) {
 		await this.database.delete(resolveContent(this.resolvableFirebaseBasePath));
+		await this.database.delete(publicModuleStatePath(this.getName()));
 	}
 
 	init() {
@@ -135,7 +156,7 @@ export class ModuleBE_SyncManager_Class
 	/** Setup action: stamps lastUpdated for synced modules that have none. */
 	@OnDispatch(graph_ProjectSetup, {key: DispatchKey_SyncBackfill})
 	async backfillStaleSyncTimestamps() {
-		const syncDataRef = this.database.ref<SyncDataFirebaseState>(`${resolveContent(this.resolvableFirebaseBasePath)}/syncData`);
+		const syncDataRef = this.database.ref<SyncDataFirebaseState>(`${this.publicSyncDataPath()}`);
 		const rtdbSyncData = await syncDataRef.get({});
 
 		const staleModules = this.dbModules.filter(dbModule => {
@@ -180,6 +201,7 @@ export class ModuleBE_SyncManager_Class
 		const dbNameToModuleMap = arrayToMap(permissibleModules, (item: ModuleBE_BaseDB<any>) => item.dbDef.dbKey);
 		const syncDataResponse: (NoNeedToSyncModule | DeltaSyncModule | FullSyncModule)[] = [];
 		const upToDateSyncData = await this.getOrCreateSyncData();
+		const callerAccessChangedAt = await this.callerAccessChangedAtResolver();
 
 		await Promise.all(body.modules.map(async syncRequest => {
 			const moduleToCheck = dbNameToModuleMap[syncRequest.dbKey] as ModuleBE_BaseDB<any>;
@@ -187,7 +209,7 @@ export class ModuleBE_SyncManager_Class
 				return this.logError(`Calculating collections to sync, failing to find dbKey: ${syncRequest.dbKey}`);
 
 			const remoteSyncData = upToDateSyncData[syncRequest.dbKey] ?? {lastUpdated: 0, oldestDeleted: 0};
-			if (syncRequest.lastUpdated === 0 && remoteSyncData.lastUpdated > 0 || exists(remoteSyncData.oldestDeleted) && remoteSyncData.oldestDeleted > syncRequest.lastUpdated) {
+			if (needsFullSync(syncRequest.lastUpdated, remoteSyncData, callerAccessChangedAt?.(syncRequest.dbKey))) {
 				syncDataResponse.push({
 					dbKey: syncRequest.dbKey,
 					sync: SmartSync_FullSync,
@@ -233,8 +255,8 @@ export class ModuleBE_SyncManager_Class
 	}
 
 	public getOrCreateSyncData = async () => {
-		this.logVerbose('Current node path', `${resolveContent(this.resolvableFirebaseBasePath)}/syncData`);
-		const syncDataRef = this.database.ref<SyncDataFirebaseState>(`${resolveContent(this.resolvableFirebaseBasePath)}/syncData`);
+		this.logVerbose('Current node path', `${this.publicSyncDataPath()}`);
+		const syncDataRef = this.database.ref<SyncDataFirebaseState>(`${this.publicSyncDataPath()}`);
 		const rtdbSyncData = await syncDataRef.get({});
 
 		const dbModuleDbKeys: string[] = filterInstances(this.dbModules.map(module => module.dbDef.dbKey));
@@ -362,6 +384,30 @@ export class ModuleBE_SyncManager_Class
 		await deletedCountRef.set(deletedCount);
 	}
 
+	/**
+	 * Mark each rewritten collection so the next smart sync is a full sync.
+	 * `oldestDeleted` and `lastUpdated` share one time, so a client that completes that sync does not full-sync again.
+	 * Example: `permissions--access-groups` drops groups the browser still holds after a raw delete.
+	 */
+	async recalculateSyncState(changes: readonly SyncCollectionRewrite[]): Promise<void> {
+		if (!this.database || !this.dbModules || changes.length === 0)
+			return;
+
+		const seen = new Set<string>();
+		const now = currentTimeMillis();
+		for (const change of changes) {
+			const dbModule = this.dbModules.find(module => module.collection?.dbDef.backend.name === change.collection);
+			if (!dbModule || seen.has(dbModule.dbDef.dbKey))
+				continue;
+
+			seen.add(dbModule.dbDef.dbKey);
+			await this.database.patch<LastUpdated>(`${this.publicSyncDataPath()}/${dbModule.dbDef.dbKey}`, {
+				lastUpdated: now,
+				oldestDeleted: now,
+			});
+		}
+	}
+
 	async queryDeleted(collectionName: string, query: FirestoreQuery<DB_Object>): Promise<DB_DeletedDoc[]> {
 		const finalQuery = {
 			...query,
@@ -413,16 +459,16 @@ export class ModuleBE_SyncManager_Class
 	};
 
 	public getFullSyncData = async () => {
-		const syncDataRef = this.database.ref<SyncDataFirebaseState>(`${resolveContent(this.resolvableFirebaseBasePath)}/syncData`);
+		const syncDataRef = this.database.ref<SyncDataFirebaseState>(`${this.publicSyncDataPath()}`);
 		return (await syncDataRef.get({}));
 	};
 
 	async setLastUpdated(collectionName: string, lastUpdated: number) {
-		return this.database.patch<LastUpdated>(`${resolveContent(this.resolvableFirebaseBasePath)}/syncData/${collectionName}`, {lastUpdated});
+		return this.database.patch<LastUpdated>(`${this.publicSyncDataPath()}/${collectionName}`, {lastUpdated});
 	}
 
 	async setOldestDeleted(collectionName: string, oldestDeleted: number) {
-		return this.database.patch<LastUpdated>(`${resolveContent(this.resolvableFirebaseBasePath)}/deletedCount/${collectionName}`, {oldestDeleted});
+		return this.database.patch<LastUpdated>(`${this.publicSyncDataPath()}/${collectionName}`, {oldestDeleted});
 	}
 
 	setModuleFilter = (filter: (modules: ModuleBE_BaseDB<any>[]) => Promise<ModuleBE_BaseDB<any>[]>) => {
@@ -441,7 +487,36 @@ export class ModuleBE_SyncManager_Class
 	private filterModules = async (modules: ModuleBE_BaseDB<any>[]) => {
 		return modules;
 	};
+
+	/**
+	 * The app tells, per caller, when their access to a collection last changed. A browser whose stamp is older gets a full sync.
+	 * Pair it with `bumpLastUpdated` at the same time, so the full sync returns a stamp past the change and does not repeat.
+	 * Example: Harel left Nu-Art at 1000 and his browser holds 900, so his next sync of every collection is full.
+	 */
+	setCallerAccessChangedAtResolver = (resolver: CallerAccessChangedAtResolver) => {
+		this.callerAccessChangedAtResolver = resolver;
+	};
+
+	private callerAccessChangedAtResolver: CallerAccessChangedAtResolver = async () => undefined;
+
+	/**
+	 * Moves each collection's `lastUpdated` up to `at`, never down. No `dbKeys`: every synced collection.
+	 * Every browser syncs; one whose caller's access changed gets a full sync, the rest a delta.
+	 */
+	async bumpLastUpdated(at: number, dbKeys?: readonly string[]): Promise<void> {
+		if (!this.database)
+			return;
+
+		const syncData = await this.getOrCreateSyncData();
+		const keys = dbKeys ?? this.dbModules.map(module => module.dbDef.dbKey);
+		await Promise.all(keys
+			.filter(key => (syncData[key]?.lastUpdated ?? 0) < at)
+			.map(key => this.setLastUpdated(key, at)));
+	}
 }
+
+/** Resolved once per smart sync for the caller. Returns, per collection, when the caller's access to it last changed. */
+export type CallerAccessChangedAtResolver = () => Promise<((dbKey: string) => number | undefined) | undefined>;
 
 const hasWrittenRows = (rows: DB_Object | DB_Object[] | null | undefined): boolean =>
 	!!rows && !(Array.isArray(rows) && rows.length === 0);

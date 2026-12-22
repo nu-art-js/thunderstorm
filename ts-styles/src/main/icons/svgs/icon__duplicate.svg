@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path data-no-fill="true" d="M15.8 4.5V2.6A1.5 1.5 0 0 0 14.3 1.1H4.8A1.5 1.5 0 0 0 3.3 2.6v12A1.5 1.5 0 0 0 4.8 16.1H6.5"/>
+    <path data-no-fill="true" d="M6 3.8h6.2"/>
+    <rect data-no-fill="true" x="6.5" y="4.5" width="12.5" height="15" rx="1.5"/>
+    <path data-no-fill="true" d="M9.2 7.2h6.2M9.2 9.4h4.4"/>
+</svg>

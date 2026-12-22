@@ -9,6 +9,7 @@ import {expect} from 'chai';
 
 // Global cleanup to ensure all clients are removed after all tests
 after(() => {
+	BeLogged.releaseConsole();
 	BeLogged.removeAllClients();
 });
 
@@ -35,29 +36,22 @@ describe('LogClient_ConsoleProxy - Initialization', () => {
 		proxies = [];
 	});
 
-	it('should intercept console.error on init', () => {
+	it('should leave console.error in place on init', () => {
 		const proxy = new TestConsoleProxy();
 		proxies.push(proxy);
 		const originalError = console.error;
 
-		// BeLogged.addClient() automatically calls init()
 		BeLogged.addClient(proxy);
 
-		expect(console.error).not.to.equal(originalError);
-		// @ts-ignore - access private property for testing
-		expect(proxy['originalConsoleError']).to.equal(originalError);
+		expect(console.error).to.equal(originalError);
 	});
 
-	it('should restore console.error on stop', () => {
+	it('should leave console.error on stop', () => {
 		const proxy = new TestConsoleProxy();
 		proxies.push(proxy);
 		const originalError = console.error;
 
-		// BeLogged.addClient() automatically calls init()
 		BeLogged.addClient(proxy);
-
-		expect(console.error).not.to.equal(originalError);
-
 		proxy.stop();
 
 		expect(console.error).to.equal(originalError);
@@ -73,20 +67,28 @@ describe('LogClient_ConsoleProxy - Error Interception', () => {
 			BeLogged.removeClient(proxy);
 		}
 		proxies = [];
+		BeLogged.releaseConsole();
 	});
 
-	it('should capture console.error calls', async () => {
+	it('should capture console.error calls and drop lower captured levels', async () => {
 		const proxy = new TestConsoleProxy();
 		proxies.push(proxy);
 		BeLogged.addClient(proxy);
+		BeLogged.captureConsole();
 
+		console.log('test log');
+		console.trace('test trace');
+		new Logger('console').logInfo('logger tagged console');
 		console.error('test error');
 
 		// Give it time to process
 		await new Promise(resolve => setTimeout(resolve, 600));
 
 		expect(proxy.sentLogs.length).to.be.greaterThan(0);
-		expect(proxy.sentLogs.some(log => log.logContent.includes('test error'))).to.be.true;
+		expect(proxy.sentLogs.some(log => log.logContent.includes('test error') && log.reporter === 'unhandled error')).to.be.true;
+		expect(proxy.sentLogs.some(log => log.logContent.includes('test log'))).to.be.false;
+		expect(proxy.sentLogs.some(log => log.logContent.includes('test trace'))).to.be.false;
+		expect(proxy.sentLogs.some(log => log.logContent.includes('logger tagged console'))).to.be.true;
 	});
 });
 

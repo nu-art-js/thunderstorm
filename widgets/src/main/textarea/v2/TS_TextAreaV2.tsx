@@ -28,6 +28,7 @@ import {
 	guardKeyDownWhenDisabled,
 	resolveCopyFriendlyDisabledAttrs
 } from '../../input/copy-friendly-disabled.js';
+import {passwordManagerIgnoreProps} from '../../input/password-manager.js';
 
 type MetaKeys = 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey';
 type InputState = {
@@ -209,6 +210,6 @@ export class TS_TextAreaV2
 			this.setState({value});
 			props.onBlur?.(value, event);
 		}} onFocus={blurOnFocusWhenDisabled(disabled)} name={props.name || props.id} className={_className('ts-textarea', disabled && 'disabled', error?.level === 'error' && 'error', wrap && 'wrap', props.className, this.props.resizeWithText && 'no-resize')} value={this.state.value}
-										 onChange={this.changeValue} onKeyDown={guardKeyDownWhenDisabled(disabled, this.onKeyDown)} autoComplete={props.autoComplete ? 'on' : 'off'}/>;
+										 onChange={this.changeValue} onKeyDown={guardKeyDownWhenDisabled(disabled, this.onKeyDown)} {...passwordManagerIgnoreProps}/>;
 	}
 }

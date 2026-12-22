@@ -17,9 +17,6 @@ packages:
   - permissions
   - ts-short-url
   - ts-dependency-viewer
-  - push-pub-sub
-  - jira
-  - bug-report
   - github
   - file-upload
   - ts-openai

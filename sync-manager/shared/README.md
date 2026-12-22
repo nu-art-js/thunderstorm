@@ -1,16 +1,18 @@
 # @nu-art/sync-manager-shared
 
-Shared types, API definitions and deleted-doc entity for the sync-manager feature. Used by sync-manager-backend and sync-manager-frontend.
+## Purpose
+Sync-manager keeps frontend IndexedDB collections in sync with the backend through timestamp-based smart-sync. This package is the shared part: types, the API definition and the deleted-doc entity used by the backend and frontend packages.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/api-types` — ApiDefResolver, BodyApi, HttpMethod
-- `@nu-art/ts-common` — DB_Object, TypedMap, Minute, DBDef_V3, DBProto, etc.
+```json
+{
+  "dependencies": {
+    "@nu-art/sync-manager-shared": "?"
+  }
+}
+```
 
-## Exports
-
-- **Types:** `LastUpdated`, `SyncDataFirebaseState`, `Response_DBSync`, `SyncDbData`, `NoNeedToSyncModule`, `DeltaSyncModule`, `FullSyncModule`, `SmartSync_UpToDateSync`, `SmartSync_DeltaSync`, `SmartSync_FullSync`
-- **APIs:** `SyncManagerAPI_SmartSync`, `ApiStruct_SyncManager`, `ApiDef_SyncManager`
-- **Deleted-doc:** `DB_DeletedDoc`, `DBProto_DeletedDoc`, `UI_DeletedDoc`, `DBDef_DeletedDoc`
-
-No `@nu-art/thunderstorm-*` dependency.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get 029733e61528f59c326972f4d67ad1d1`.

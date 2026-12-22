@@ -1,17 +1,18 @@
 # @nu-art/app-config-frontend
 
-Frontend module for app-config: cache-backed key-value config with get/set/delete by key and optional `getConfigByKey` API call.
+## Purpose
+app-config stores app settings as key/value documents, with a backend key that can compute a default and clean data on write, and a typed frontend cache. This package is the frontend: `ModuleFE_AppConfig` and `AppConfigKey_FE`.
 
-## Contents
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- **ModuleFE_AppConfig** — Extends `ModuleFE_BaseApi` from `@nu-art/db-api-frontend`. Uses shared CrudTypes and CrudApiDef. Exposes `get(key)`, `set(key, data)`, `delete(key)` by app-config key; and `getConfigByKey(params)` (GET) via `@ApiCaller`.
-- **AppConfigKey_FE** — Frontend key descriptor: `key` only; `.get()`, `.set()`, `.delete()` delegate to ModuleFE_AppConfig.
+```json
+{
+  "dependencies": {
+    "@nu-art/app-config-frontend": "?"
+  }
+}
+```
 
-## Wiring
-
-1. Set **HttpClient.default** (origin, etc.) so API calls reach the backend.
-2. Register **ModulePackFE_AppConfig** (or **ModuleFE_AppConfig** alone) in your frontend module list so `init()` runs and cache/IDB/sync are ready.
-
-## Dependencies
-
-- `@nu-art/app-config-shared`, `@nu-art/db-api-frontend`, `@nu-art/db-api-shared`, `@nu-art/http-client`, `@nu-art/ts-common`.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get eca7ec1e391edda016dd667409fe46eb`.

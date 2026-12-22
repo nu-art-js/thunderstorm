@@ -4,8 +4,8 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-import {LogClient} from './LogClient.js';
-import {LogLevel, LogParam} from './types.js';
+import {bindConsoleWriter, ConsoleMethod, ConsoleMethods, ConsoleWriter, LogClient} from './LogClient.js';
+import {CapturedConsoleTag, LogLevel, LogParam} from './types.js';
 
 
 /**
@@ -24,6 +24,12 @@ class BeLogged_Class {
 	private clients: LogClient[] = [];
 	/** Line count for console rewriting (used by some clients) */
 	private lineCount = 0;
+	/** Console methods saved by captureConsole. Set only while the swap is installed. */
+	private nativeConsole?: ConsoleWriter;
+	/** Nesting count of logImpl. The console swap passes through to the saved methods while this is above zero. */
+	private dispatchDepth = 0;
+	/** Node prints console.trace through console.error. Capture stays held until that print returns. */
+	private traceDepth = 0;
 
 	/**
 	 * Registers a log client to receive all log messages.
@@ -36,6 +42,9 @@ class BeLogged_Class {
 	public addClient<Client extends LogClient>(client: Client) {
 		if (this.clients.indexOf(client) !== -1)
 			return;
+
+		if (this.nativeConsole)
+			client.setConsoleWriter(this.nativeConsole);
 
 		client.init();
 		this.clients.push(client);
@@ -76,7 +85,7 @@ class BeLogged_Class {
 	 * @param toLog - Values to log (spread arguments)
 	 */
 	public log(tag: string, level: LogLevel, bold: boolean, ...toLog: LogParam[]): void {
-		this.logImpl(tag, level, bold, toLog);
+		this.logImpl(tag, level, bold, toLog, false);
 	}
 
 	/**
@@ -88,11 +97,28 @@ class BeLogged_Class {
 	 * @param level - Log level
 	 * @param bold - Whether to apply bold formatting
 	 * @param toLog - Array of values to log
+	 * @param fromConsole - True when the line entered through the swapped console
 	 */
-	private logImpl(tag: string, level: LogLevel, bold: boolean, toLog: LogParam[]): void {
-		for (const client of this.clients) {
-			client.log(tag, level, bold, [...toLog]);
+	private logImpl(tag: string, level: LogLevel, bold: boolean, toLog: LogParam[], fromConsole: boolean): void {
+		this.dispatchDepth++;
+		try {
+			for (const client of this.clients) {
+				if (fromConsole && client.writesToConsole())
+					continue;
+
+				try {
+					client.log(tag, level, bold, [...toLog], fromConsole);
+				} catch (error) {
+					console.error('BeLogged client failed to record a log', error);
+				}
+			}
+		} finally {
+			this.dispatchDepth--;
 		}
+	}
+
+	private logCaptured(level: LogLevel, toLog: unknown[]): void {
+		this.logImpl(CapturedConsoleTag, level, false, toLog as LogParam[], true);
 	}
 
 	/**
@@ -128,6 +154,77 @@ class BeLogged_Class {
 		for (const client of clients) {
 			this.removeClient(client);
 		}
+	}
+
+	/**
+	 * Replaces console.log/debug/info/warn/error/trace so those calls enter BeLogged.
+	 *
+	 * Each call still goes to the saved method first, so DevTools shows the original line.
+	 * Clients receive that saved writer and print through it. Lines that came from this
+	 * swap are not sent to clients that write to the console.
+	 *
+	 * A second call does nothing while the swap is installed. releaseConsole() removes it.
+	 */
+	public captureConsole() {
+		if (this.nativeConsole)
+			return;
+
+		const native = bindConsoleWriter();
+		this.nativeConsole = native;
+
+		const levelByMethod: Record<ConsoleMethod, LogLevel> = {
+			log: LogLevel.Verbose,
+			debug: LogLevel.Debug,
+			info: LogLevel.Info,
+			warn: LogLevel.Warning,
+			error: LogLevel.Error,
+			trace: LogLevel.Debug,
+		};
+
+		for (const method of ConsoleMethods) {
+			const level = levelByMethod[method];
+			(console as ConsoleWriter)[method] = (...args: unknown[]) => {
+				const holdTrace = method === 'trace';
+				if (holdTrace)
+					this.traceDepth++;
+
+				try {
+					native[method](...args);
+				} finally {
+					if (holdTrace)
+						this.traceDepth--;
+				}
+
+				if (this.dispatchDepth > 0 || this.traceDepth > 0)
+					return;
+
+				try {
+					this.logCaptured(level, args);
+				} catch (error) {
+					native.error('BeLogged failed to record a console call', error);
+				}
+			};
+		}
+
+		for (const client of this.clients)
+			client.setConsoleWriter(native);
+	}
+
+	/**
+	 * Puts back the console methods saved by captureConsole and points clients at them.
+	 */
+	public releaseConsole() {
+		const native = this.nativeConsole;
+		if (!native)
+			return;
+
+		for (const method of ConsoleMethods)
+			(console as ConsoleWriter)[method] = native[method];
+
+		this.nativeConsole = undefined;
+		const restored = bindConsoleWriter();
+		for (const client of this.clients)
+			client.setConsoleWriter(restored);
 	}
 }
 

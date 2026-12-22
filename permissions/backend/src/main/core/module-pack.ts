@@ -23,6 +23,7 @@ import {ModuleBE_Permissions} from '../modules/ModuleBE_Permissions.js';
 import {ModulePackBE_PermissionScope} from '../_entity/permission-scope/module-pack.js';
 import {ModulePackBE_UserPermissions} from '../_entity/user-permissions/module-pack.js';
 import {ModulePackBE_AccessGroup} from '../_entity/access-group/module-pack.js';
+import {ModulePackBE_Circles} from '../_entity/circle/module-pack.js';
 
 export const ModulePackBE_Permissions: Module[] = [
 	...ModulePackBE_PermissionScope,
@@ -30,6 +31,7 @@ export const ModulePackBE_Permissions: Module[] = [
 	...ModulePackBE_AccessGroup,
 	ModuleBE_PermissionsAssert,
 	ModuleBE_Permissions,
+	...ModulePackBE_Circles,
 ];
 
 export * from '../modules/ModuleBE_PermissionsAssert.js';

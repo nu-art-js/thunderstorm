@@ -1,50 +1,8 @@
 ---
-description: Master test conventions file - overview of all test types and patterns
+description: Master test conventions (overview of all test types and patterns). Stub; the content lives in Beamz knowledge.
 alwaysApply: false
 ---
 
-# Testing Conventions
+The test types (unit, workspace, firebase, Playwright, UI component), where tests live and how to choose one.
 
-This rule defines the standard testing patterns used across the codebase. There are 4 main test types, each with specific use cases and patterns.
-
-## [Common Patterns](./common-patterns.mdc)
-All tests share a common set of conventions and patterns that must be followed.
-How the test file is structured, test model structure, error testing, result validation, cleanup patterns
-
-## Package Structure (Tests Location)
-
-```
-{PackageRoot}/
-├── src/main/    # Source files
-└── src/test/    # Test files
-```
-
-## See Also
-
-- [Running Tests](./running-tests.mdc) - How to run tests using BAI
-
-
-## Test Types
-
-### 1. [Simple Unit Tests](./unit-tests.mdc)
-**Use When**: Testing pure functions with simple input/output, no external dependencies.
-for example, compare version function test, or a simple utility or data transformations function.
-
-### 2. [Workspace-Based Tests](./workspace-tests.mdc)
-**Use When**: Testing file system operations, tests that requires unfolding a temporary file system workspaces to perform the test.
-for example, testing if delete file works you will need to create a temporary directory and a file in it and delete it in the test.
-
-### 3. [Firebase/Storm Module Tests](./firebase-tests.mdc)
-**Use When**: Testing backend modules with Firebase emulators, database operations, or API endpoints.
-testing functionality of a module that requires a ModuleManager initialization.
-for example, user login and session management (these are both modules that utilize Firestore and require the full ecosystem to be initialized).
-
-### 4. [Playwright Browser Tests](./playwright-tests.mdc)
-**Use When**: Testing frontend code that must run in a real browser environment.
-for example, IndexedDB operations, DOM manipulation, browser-specific APIs, or any code that cannot be tested in Node.js.
-Uses Vite dev server for ESM module resolution and Playwright for browser automation.
-
-### 5. [UI Component Tests](./ui-component-tests.mdc)
-**Use When**: Testing rendered React components that depend on the Thunder module lifecycle, IDB-backed data, or Thunderstorm UI primitives.
-The component under test remains exactly as it is used in the app — real modules, real IDB, real dispatchers. Data is seeded via `onEntriesUpdated` instead of backend sync.
-Uses the same Playwright infrastructure as browser tests but with a component-rendering test entry.
+Use knowledge.get via the Beamz MCP with id 430445564c888d25564062355a759c0d.

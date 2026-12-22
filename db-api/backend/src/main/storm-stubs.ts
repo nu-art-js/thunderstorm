@@ -29,3 +29,13 @@ export interface EntityDependencyCollection {
 }
 
 export const dispatch_CollectEntityDependencies = new Dispatcher<EntityDependencyCollection, '__collectEntityDependencies'>('__collectEntityDependencies');
+
+/**
+ * A collection upgrade wrote rows without post-write logic. `lastUpdated` is the newest `__updated` it wrote.
+ * Example: the sync manager moves the collection's lastUpdated up, so clients pull the upgraded rows.
+ */
+export interface OnCollectionUpgraded {
+	__onCollectionUpgraded: (dbKey: string, lastUpdated: number) => Promise<void>;
+}
+
+export const dispatch_OnCollectionUpgraded = new Dispatcher<OnCollectionUpgraded, '__onCollectionUpgraded'>('__onCollectionUpgraded');

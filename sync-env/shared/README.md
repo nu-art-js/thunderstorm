@@ -1,14 +1,18 @@
 # @nu-art/sync-env-shared
 
-Shared API definitions and types for the sync-env feature. Used by sync-env-backend and sync-env-frontend.
+## Purpose
+sync-env copies data from another environment's backup into the current one. This is the shared package: the `ApiDef_SyncEnv` definitions and request, response and backup-metadata types used by the backend and frontend.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/api-types` — ApiDefResolver, BodyApi, QueryApi, HttpMethod
-- `@nu-art/ts-common` — Minute, UniqueId
+```json
+{
+  "dependencies": {
+    "@nu-art/sync-env-shared": "?"
+  }
+}
+```
 
-## Exports
-
-- `ApiDef_SyncEnv`, `ApiStruct_SyncEnv`, request/response types, `SyncEnvBackupMetadata`
-
-No `@nu-art/thunderstorm-*` dependency.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get bdecb4eaebac27c6402bbd58a5c58d0b`.

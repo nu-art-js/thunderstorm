@@ -1,11 +1,18 @@
 # @nu-art/rate-limit-shared
 
-Sliding-window rate-limit contract for Thunderstorm: policy types, the pure decision function and the stored bucket shape.
+## Purpose
+rate-limit provides sliding-window rate limiting per (policy, subject), shared by every backend instance through the Realtime Database. This package is the shared contract: the policy types, the pure `decideRateLimit` function and the stored bucket shape.
 
-## Exports
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `RateLimitPolicy`, `RateLimitPolicyOverride`, `RateLimitDecision`, `RateLimitBucket`
-- `decideRateLimit(hits, policy, now)`: pure sliding-window decision. Refused hits are not recorded.
-- `resolveRateLimitPolicy(policy, override)`, `assertRateLimitPolicy(policy)`
+```json
+{
+  "dependencies": {
+    "@nu-art/rate-limit-shared": "?"
+  }
+}
+```
 
-See `rate-limit/.rules/how-to-use.mdc` for setup and usage.
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get cca9af4465495e2645d8e9413f8a15a2`.

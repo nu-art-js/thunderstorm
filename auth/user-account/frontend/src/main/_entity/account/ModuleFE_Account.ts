@@ -37,12 +37,22 @@ export enum LoggedStatus {
 export const dispatch_onLoginStatusChanged = new ThunderDispatcher<OnLoginStatusUpdated, '__onLoginStatusUpdated'>('__onLoginStatusUpdated');
 export const dispatch_onAccountsUpdated = new ThunderDispatcher<OnAccountsUpdated, '__onAccountsUpdated'>('__onAccountsUpdated');
 
+/** The name and picture a user token paints. The app decides how an id becomes this. */
+export type UserToken = {
+	name: string;
+	avatar?: string;
+};
+
+/** App lookup from an account id to the token. The account module does not know the product's people. */
+export type UserResolver = (accountId: string) => UserToken | undefined;
+
 class ModuleFE_Account_Class
 	extends ModuleFE_BaseApi<DatabaseDef_Account>
 	implements OnSessionUpdated {
 
 	private status: LoggedStatus = LoggedStatus.LOGGED_OUT;
 	private StorageKey_AccountId: StorageKey<string> = new StorageKey<string>('accountId');
+	private userResolver?: UserResolver;
 
 	constructor() {
 		super({
@@ -216,6 +226,15 @@ class ModuleFE_Account_Class
 	public getCurrentlyLoggedAccount = () => {
 		return SessionKeyFE_Account.get();
 	};
+
+	/** The app calls this once. User tokens then resolve every account id through it. */
+	setUserResolver = (resolver: UserResolver) => {
+		this.userResolver = resolver;
+	};
+
+	/** The person to paint for this id. Undefined when the app has no name for them. */
+	resolveUser = (accountId: string): UserToken | undefined =>
+		this.userResolver?.(accountId);
 
 
 	private onAccountCreated = async (ctx: ApiCallContext<API_UserAccount['createAccount']>) => {

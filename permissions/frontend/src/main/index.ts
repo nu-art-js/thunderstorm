@@ -32,3 +32,6 @@ export * from './_entity/user-permissions/module-pack.js';
 export * from './_entity/access-group/ModuleFE_AccessGroup.js';
 export * from './_entity/access-group/module-pack.js';
 export * from './modules/ModuleFE_PermissionsAssert.js';
+export * from './_entity/circle/ModuleFE_Circle.js';
+export * from './_entity/circle-member/ModuleFE_CircleMember.js';
+export * from './_entity/circle/module-pack.js';

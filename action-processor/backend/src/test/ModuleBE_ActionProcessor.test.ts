@@ -38,6 +38,38 @@ describe('ModuleBE_ActionProcessor', () => {
 		});
 	});
 
+	describe('one-shot', () => {
+		it('records a success and refuses the next run until again', async () => {
+			const key = 'once-probe';
+			const listed = await ModuleBE_ActionProcessor.list();
+			if (!listed.some(action => action.key === key)) {
+				ModuleBE_ActionProcessor.registerAction({
+					key,
+					description: 'One-shot probe',
+					group: 'Test',
+					once: true,
+					processor: async () => {},
+				}, ModuleBE_ActionProcessor);
+			}
+
+			await ModuleBE_ActionProcessor.execute({key, again: true});
+			const recorded = (await ModuleBE_ActionProcessor.list()).find(action => action.key === key);
+			expect(recorded?.once).to.equal(true);
+			expect(recorded?.completedAt).to.be.a('number');
+
+			try {
+				await ModuleBE_ActionProcessor.execute({key});
+				expect.fail('expected ApiException');
+			} catch (e) {
+				expect(e).to.be.instanceOf(ApiException);
+				expect((e as ApiException).responseCode).to.equal(409);
+				expect((e as Error).message).to.include('already ran');
+			}
+
+			await ModuleBE_ActionProcessor.execute({key, again: true});
+		});
+	});
+
 	describe('execute', () => {
 		it('throws ApiException 404 for unknown action key', async () => {
 			try {

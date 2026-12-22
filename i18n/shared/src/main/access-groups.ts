@@ -39,7 +39,7 @@ export const ServiceAccountConfig_I18n: {
 /** Personal group id the permissions module gives a service account: hashToUniqueId(saId). */
 export const I18nServiceAccountGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>(ServiceAccountId_I18n);
 
-/** The four ACL buckets every locale has. creators is stamped with the writers group. */
+/** The four ACL buckets every locale has. */
 export type I18nLocaleAccessKey = 'readers' | 'writers' | 'deleters' | 'owners';
 export const I18nLocaleAccessKeys: I18nLocaleAccessKey[] = ['owners', 'writers', 'deleters', 'readers'];
 
@@ -60,7 +60,6 @@ export const i18nEntityAccess = (entityId: string): DocumentAccessFields => {
 		__access: {
 			readers: [entityGroupId(entityId, 'readers'), GroupId_ReadBucket],
 			writers,
-			creators: writers,
 			deleters: [entityGroupId(entityId, 'deleters')],
 			owners: [entityGroupId(entityId, 'owners')],
 		}

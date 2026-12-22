@@ -1,5 +1,4 @@
 import {expect} from 'chai';
-import {describe} from 'mocha';
 import {Commando_Basic, CommandoInteractive} from '../_common.js';
 
 describe('Commando - Cleanup', () => {

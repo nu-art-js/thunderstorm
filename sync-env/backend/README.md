@@ -1,15 +1,18 @@
 # @nu-art/sync-env-backend
 
-Backend module for syncing environment data (backup/restore across envs). Exposes HTTP routes and uses injectable BackupProvider and DB registry; no `@nu-art/thunderstorm-*` dependency.
+## Purpose
+sync-env copies data from another environment's backup into the current one. This is the backend package: `ModuleBE_SyncEnv_Class` serves the sync endpoints and takes the backup provider, DB registry and HTTP client as injected dependencies.
 
-## Deps
+## Install
+Add the package as a dependency in your `__package.json`:
 
-- `@nu-art/sync-env-shared` — API defs and types
-- `@nu-art/http-server` — ApiHandler, HttpServer
-- `@nu-art/http-client` — outgoing requests
-- `@nu-art/firebase-backend` — Firestore batch write (optional; can be abstracted)
-- `@nu-art/ts-common` — Module, Dispatcher, etc.
+```json
+{
+  "dependencies": {
+    "@nu-art/sync-env-backend": "?"
+  }
+}
+```
 
-## Exports
-
-- `ModuleBE_SyncEnv_Class`, `OnSyncEnvCompleted`, provider interfaces
+## Knowledge
+Read the guide through the Beamz MCP: `knowledge.get bdecb4eaebac27c6402bbd58a5c58d0b`.

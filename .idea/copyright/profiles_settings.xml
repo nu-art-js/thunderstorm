@@ -12,8 +12,6 @@
       <element module="live-docs" copyright="live-docs" />
       <element module="user-account" copyright="user-account" />
       <element module="db-api-generator" copyright="db-api-generator" />
-      <element module="bug-report" copyright="bug-report" />
-      <element module="push-pub-sub" copyright="push-pub-sub" />
       <element module="neural" copyright="neural" />
     </module2copyright>
   </settings>

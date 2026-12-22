@@ -12,7 +12,6 @@ describe('i18n ACL: four groups per locale', () => {
 	it('a locale\'s documents carry only that locale\'s groups', () => {
 		const access = i18nLocaleAccess('nl').__access;
 		expect(Object.values(access).flat()).to.not.include(i18nLocaleGroupId('de', 'writers'));
-		expect(access.creators).to.deep.equal(access.writers);
 	});
 
 	it('plan: all missing are created; a complete set is a no-op', () => {

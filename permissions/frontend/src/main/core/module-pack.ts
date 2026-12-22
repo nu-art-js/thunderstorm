@@ -22,10 +22,12 @@ import {ModuleFE_PermissionsAssert} from '../modules/ModuleFE_PermissionsAssert.
 import {ModulePackFE_PermissionScope} from '../_entity/permission-scope/module-pack.js';
 import {ModulePackFE_UserPermissions} from '../_entity/user-permissions/module-pack.js';
 import {ModulePackFE_AccessGroup} from '../_entity/access-group/module-pack.js';
+import {ModulePackFE_Circles} from '../_entity/circle/module-pack.js';
 
 export const ModulePackFE_Permissions: Module[] = [
 	ModuleFE_PermissionsAssert,
 	...ModulePackFE_PermissionScope,
 	...ModulePackFE_UserPermissions,
 	...ModulePackFE_AccessGroup,
+	...ModulePackFE_Circles,
 ];

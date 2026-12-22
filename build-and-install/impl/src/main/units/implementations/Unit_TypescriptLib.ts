@@ -38,6 +38,13 @@ import {ExportMapper} from '../../exports/ExportMapper.js';
 import {TsConfig} from '../base/types.js';
 import {mongoTestContainerRunCommand, mongoTestReplicaSetCommand} from './firebase/mongo-emulator.js';
 
+const viteTestPortPoolStart = 5173;
+const viteTestPortPoolSpan = 200;
+const sharedPlaywrightViteConfig = '_thunderstorm/ui-test-harness/vite.config.ts';
+const sharedPlaywrightConfig = '_thunderstorm/ui-test-harness/playwright.config.ts';
+
+const quoteShell = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+
 
 export type Unit_TypescriptLib_Config = Unit_PackageJson_Config & {
 	customESLintConfig: boolean;
@@ -70,39 +77,213 @@ const defaultTestPatterns: Record<TestType, string> = {
 	mobile: '**/*.test.mobile.ts',
 	playwright: '**/*.test.playwright.ts'
 };
+/** Node process isolation — opt-in by filename, not a -tt type. Mocha stays the default. */
+const nodeTestPatterns: Partial<Record<TestType, string>> = {
+	pure: '**/*.test.node.ts',
+	firebase: '**/*.test.firebase.node.ts',
+};
+
+function isNodeTestFile(file: string): boolean {
+	const base = file.replace(/^['"]|['"]$/g, '');
+	return base.endsWith('.test.node.ts') || base.endsWith('.test.firebase.node.ts');
+}
+
+async function globQuotedTestFiles(config: Unit_TypescriptLib_Config, pattern: string): Promise<string[]> {
+	const files: string[] = [];
+	for await (const file of glob(resolve(config.fullPath, 'src/test', pattern), {}))
+		files.push(`'${path.relative(config.fullPath, file)}'`);
+	return files;
+}
 const CONST_ESM_PREFIX = 'export NODE_OPTIONS=\'--import data:text/javascript,import%20%7B%20register%20%7D%20from%20%22node%3Amodule%22%3B%20import%20%7B%20pathToFileURL%20%7D%20from%20%22node%3Aurl%22%3B%20register%28%22ts-node%2Fesm%22%2C%20pathToFileURL%28%22.%2F%22%29%29%3B\'';
+const NodeTestGlobals = 'data:text/javascript,' + encodeURIComponent([
+	'import {after, afterEach, before, beforeEach, describe, it} from "node:test";',
+	'function isolationId() {',
+	'  const file = process.argv.find((a) => a.includes(".test.")) || ("pid" + process.pid);',
+	'  let h = 2166136261;',
+	'  for (let i = 0; i < file.length; i++) h = Math.imul(h ^ file.charCodeAt(i), 16777619);',
+	'  return "t" + (h >>> 0).toString(16);',
+	'}',
+	'const iso = isolationId();',
+	'process.env.TS_TEST_ISOLATION_ID = iso;',
+	'process.env.GCLOUD_PROJECT = iso;',
+	'process.env.GOOGLE_CLOUD_PROJECT = iso;',
+	'if (process.env.FIREBASE_CONFIG) {',
+	'  try {',
+	'    const cfg = JSON.parse(process.env.FIREBASE_CONFIG);',
+	'    cfg.projectId = iso;',
+	'    process.env.FIREBASE_CONFIG = JSON.stringify(cfg);',
+	'  } catch (e) {}',
+	'}',
+	'const suiteBoxes = [{ms: 0}];',
+	'function currentBox() { return suiteBoxes[suiteBoxes.length - 1]; }',
+	'function limitOf(own, suite) { return own.ms == null ? suite.ms : own.ms; }',
+	'function arm(ms, fail) {',
+	'  if (!(ms > 0)) return undefined;',
+	'  return setTimeout(() => fail(new Error("Timeout of " + ms + "ms exceeded")), ms);',
+	'}',
+	'function bindTest(fn, own, suite) {',
+	'  if (fn.length > 0) {',
+	'    return function(t) {',
+	'      return new Promise((resolve, reject) => {',
+	'        let timer;',
+	'        let settled = false;',
+	'        const clear = () => { if (timer) clearTimeout(timer); };',
+	'        function done(err) {',
+	'          if (settled) return;',
+	'          settled = true;',
+	'          clear();',
+	'          if (err) reject(err instanceof Error ? err : new Error(String(err)));',
+	'          else resolve();',
+	'        }',
+	'        const ctx = {',
+	'          timeout(ms) { own.ms = ms; clear(); timer = arm(ms, done); },',
+	'          skip() { clear(); t.skip(); }',
+	'        };',
+	'        timer = arm(limitOf(own, suite), done);',
+	'        try { fn.call(ctx, done); } catch (e) { done(e); }',
+	'      });',
+	'    };',
+	'  }',
+	'  return function(t) {',
+	'    let timer;',
+	'    let fail;',
+	'    const timed = new Promise((_, reject) => { fail = reject; });',
+	'    const clear = () => { if (timer) clearTimeout(timer); };',
+	'    const ctx = {',
+	'      timeout(ms) { own.ms = ms; clear(); timer = arm(ms, fail); },',
+	'      skip() { clear(); t.skip(); }',
+	'    };',
+	'    timer = arm(limitOf(own, suite), fail);',
+	'    let result;',
+	'    try { result = fn.call(ctx, t); }',
+	'    catch (e) { clear(); throw e; }',
+	'    if (result && typeof result.then === "function") return Promise.race([result, timed]).finally(clear);',
+	'    clear();',
+	'    return result;',
+	'  };',
+	'}',
+	'function chain(register, kind, name, options, fn) {',
+	'  let title = name;',
+	'  let opts = options;',
+	'  let body = fn;',
+	'  if (typeof name === "function") { body = name; title = undefined; opts = undefined; }',
+	'  else if (typeof options === "function") { body = options; opts = undefined; }',
+	'  const suite = currentBox();',
+	'  const own = {ms: null};',
+	'  if (kind === "suite") {',
+	'    const user = body;',
+	'    const nested = {ms: suite.ms};',
+	'    body = function(t) {',
+	'      suiteBoxes.push(nested);',
+	'      try {',
+	'        return user.call({ timeout(ms) { nested.ms = ms; }, skip() { t.skip(); } }, t);',
+	'      } finally { suiteBoxes.pop(); }',
+	'    };',
+	'    if (title === undefined) register(body);',
+	'    else if (opts === undefined) register(title, body);',
+	'    else register(title, opts, body);',
+	'    return { timeout(ms) { nested.ms = ms; return this; } };',
+	'  } else {',
+	'    const bound = bindTest(body, own, suite);',
+	'    if (title === undefined) register(bound);',
+	'    else if (opts === undefined) register(title, bound);',
+	'    else register(title, opts, bound);',
+	'    return { timeout(ms) { own.ms = ms; return this; } };',
+	'  }',
+	'}',
+	'function wrap(register, kind) {',
+	'  const wrapped = (name, options, fn) => chain(register, kind, name, options, fn);',
+	'  for (const key of ["skip", "todo", "only"]) {',
+	'    if (typeof register[key] === "function") {',
+	'      const child = register[key];',
+	'      wrapped[key] = (name, options, fn) => chain(child, kind, name, options, fn);',
+	'    }',
+	'  }',
+	'  return wrapped;',
+	'}',
+	'Object.assign(globalThis, {',
+	'  describe: wrap(describe, "suite"),',
+	'  it: wrap(it, "test"),',
+	'  before: wrap(before, "test"),',
+	'  after: wrap(after, "test"),',
+	'  beforeEach: wrap(beforeEach, "test"),',
+	'  afterEach: wrap(afterEach, "test")',
+	'});',
+].join('\n')).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/** One Node test process per file. Each child hashes the file into GCLOUD_PROJECT and Mongo db names so files can share one emulator. */
+function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext, embedInDoubleQuotes = false): string {
+	const testCases = runtimeContext.runtimeParams.testCases;
+	const namePattern = testCases?.length ? ` --test-name-pattern '${testCases.join('|')}'` : '';
+	const debugPort = runtimeContext.runtimeParams.testDebugPort;
+	const inspect = debugPort ? ` --inspect=${debugPort}` : '';
+	const project = `src/test/${CONST_TS_CONFIG}`;
+	// Debugger pins one inspect port; firebase files share one emulator so cap them at 4.
+	const concurrency = debugPort ? 1 : embedInDoubleQuotes ? 4 : undefined;
+	const concFlag = concurrency ? ` --test-concurrency=${concurrency}` : '';
+	// ts-mocha skips the typecheck unless TS_TYPE_CHECK is set. noCheck keeps the compiler emit
+	// (CJS named imports still resolve) and does not fail the file on type errors.
+	// Firebase wraps this command in double quotes, so the JSON quotes have to be escaped there.
+	const compilerOptions = embedInDoubleQuotes ? `'{\\"noCheck\\":true}'` : `'{"noCheck":true}'`;
+	const skipCheck = process.env.TS_TYPE_CHECK ? '' : `export TS_NODE_COMPILER_OPTIONS=${compilerOptions} && `;
+	return `export TS_NODE_PROJECT='${project}' && ${skipCheck}${CONST_ESM_PREFIX} && node --import ${NodeTestGlobals} --test --test-isolation=process --test-force-exit${concFlag}${inspect}${namePattern} ${files.join(' ')}`;
+}
+
+function mochaTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext): string {
+	const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
+	const testCases = runtimeContext.runtimeParams.testCases;
+	const cli_testFiles = ` ${files.join(' ')}`;
+	const cli_testCases = testCases ? ` --grep '${testCases.join('|')}'` : '';
+	const cli_watchFiles = files.map(file => `-watch-files ${file}`).join(' ');
+	const debugPort = runtimeContext.runtimeParams.testDebugPort;
+	const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
+	return `${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
+}
+
+async function splitTestFiles(config: Unit_TypescriptLib_Config, runtimeContext: ProjectUnit_RuntimeContext, testType: TestType): Promise<{
+	mochaFiles: string[];
+	nodeFiles: string[];
+}> {
+	const explicit = runtimeContext.runtimeParams.testFiles?.map(file => file.startsWith('\'') ? file : `'${file}'`);
+	if (explicit?.length)
+		return {
+			mochaFiles: explicit.filter(file => !isNodeTestFile(file)),
+			nodeFiles: explicit.filter(isNodeTestFile),
+		};
+
+	const mochaFiles = await globQuotedTestFiles(config, defaultTestPatterns[testType]);
+	const nodePattern = nodeTestPatterns[testType];
+	const nodeFiles = nodePattern ? await globQuotedTestFiles(config, nodePattern) : [];
+	return {mochaFiles, nodeFiles};
+}
+
+function joinTestCommands(parts: string[]): string {
+	if (!parts.length)
+		throw new BadImplementationException('No mocha or Node test files to run');
+	return parts.join(' && ');
+}
+
 const TestsCommandComposer: Record<TestType, (config: Unit_TypescriptLib_Config, runtimeContext: ProjectUnit_RuntimeContext) => Promise<string>> = {
 	pure: async (config, runtimeContext) => {
-		const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
-		const files = runtimeContext.runtimeParams.testFiles ?? [`src/test/${defaultTestPatterns.pure}`].map(file => `'${file}'`);
-		const testCases = runtimeContext.runtimeParams.testCases;
-		const cli_testFiles = ` ${files.join(' ')}`;
-		const cli_testCases = testCases ? ` --grep '${testCases.join('|')}'` : '';
-		const cli_watchFiles = files.map(file => `-watch-files ${file}`).join(' ');
-
-		const debugPort = runtimeContext.runtimeParams.testDebugPort;
-		const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
-
-		return `${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
+		const {mochaFiles, nodeFiles} = await splitTestFiles(config, runtimeContext, 'pure');
+		const parts: string[] = [];
+		if (mochaFiles.length)
+			parts.push(mochaTestCommand(mochaFiles, runtimeContext));
+		if (nodeFiles.length)
+			parts.push(nodeTestCommand(nodeFiles, runtimeContext));
+		return joinTestCommands(parts);
 	},
 	firebase: async (config, runtimeContext) => {
-		const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
-		const files = runtimeContext.runtimeParams.testFiles ?? [`src/test/${defaultTestPatterns.firebase}`].map(file => `'${file}'`);
-		const testCases = runtimeContext.runtimeParams.testCases;
-		const cli_testFiles = ` ${files.join(' ')}`;
-		const cli_testCases = testCases ? ` --grep '${testCases.join('|')}'` : '';
-		const cli_watchFiles = files.map(file => `-watch-files ${file}`).join(' ');
-
-		const debugPort = runtimeContext.runtimeParams.testDebugPort;
-		const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
-
-		// const pah = 'ts-mocha  --timeout 0 --inspect=8107 --watch-files \'src/test/**/*.test.ts\' src/test/**/*.test.ts';
-
-		const functionContextCommand = `${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
-		// Same resolution as npmCommand(): the unit's own CLI first, then the workspace one (not a global firebase on PATH)
+		const {mochaFiles, nodeFiles} = await splitTestFiles(config, runtimeContext, 'firebase');
+		const parts: string[] = [];
+		if (mochaFiles.length)
+			parts.push(mochaTestCommand(mochaFiles, runtimeContext));
+		if (nodeFiles.length)
+			parts.push(nodeTestCommand(nodeFiles, runtimeContext, true));
+		const inner = joinTestCommands(parts);
 		const packageFirebase = resolve(config.fullPath, 'node_modules/.bin/firebase');
 		const firebase = existsSync(packageFirebase) ? packageFirebase : resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/firebase');
-		return `${firebase} emulators:exec "${functionContextCommand}"`;
+		return `${firebase} emulators:exec "${inner}"`;
 	},
 	ui: async () => {
 		throw new NotImplementedYetException('UI tests not implemented yet');
@@ -185,6 +366,11 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 	private firebaseTestMongoHost?: string;
 	private firebaseTestMongoContainer?: string;
 	private firebaseTestEmulatorPorts?: number[];
+	private playwrightVite?: {
+		port: number;
+		playwrightConfig: string;
+		stop: () => Promise<void>;
+	};
 
 	/**
 	 * Tears down resources owned by the firebase test harness for this unit.
@@ -299,53 +485,31 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 		},
 		playwright: async (config, runtimeContext) => {
 			const playwrightConfigPath = resolve(config.fullPath, 'playwright.config.ts');
-
-			// Generate playwright.config.ts if missing
-			if (!await FileSystemUtils.file.exists(playwrightConfigPath)) {
+			const hasPage = await this.hasComponentTestPage(config.fullPath);
+			if (hasPage)
+				await this.startPlaywrightVite(config, runtimeContext);
+			else if (!await FileSystemUtils.file.exists(playwrightConfigPath)) {
 				const playwrightConfig = runtimeContext.baiConfig.files?.tests?.playwright;
-				const browsers = playwrightConfig?.browsers ?? ['chromium'];
-				const headless = playwrightConfig?.headless ?? true;
-				const baseURL = playwrightConfig?.baseURL;
-				const viewport = playwrightConfig?.viewport ?? {width: 1280, height: 720};
-
-				// Vite config: from bai-config, or default to shared _thunderstorm/vite.config.ts when package is under _thunderstorm
-				const projectRoot = runtimeContext.parentUnit.config.fullPath;
-				const viteConfigPathFromConfig = playwrightConfig?.vite?.configPath;
-				const defaultThunderstormVitePath = '_thunderstorm/vite.config.ts';
-				const viteConfigPath = viteConfigPathFromConfig ?? (config.fullPath.includes('_thunderstorm') ? defaultThunderstormVitePath : undefined);
-				const vitePort = playwrightConfig?.vite?.port ?? 5173;
-				const viteOptions = viteConfigPath ? {
-					port: vitePort,
-					configPath: path.relative(config.fullPath, resolve(projectRoot, viteConfigPath))
-				} : undefined;
-
 				const configContent = this.generatePlaywrightConfig({
-					browsers,
-					headless,
-					baseURL,
-					viewport,
-					vite: viteOptions
+					browsers: playwrightConfig?.browsers ?? ['chromium'],
+					headless: playwrightConfig?.headless ?? true,
+					baseURL: playwrightConfig?.baseURL,
+					viewport: playwrightConfig?.viewport ?? {width: 1280, height: 720},
 				});
-
 				await FileSystemUtils.file.write(playwrightConfigPath, configContent);
 				this.logInfo(`Generated playwright.config.ts for ${config.key}`);
 			}
 
-			// Ensure browser binaries are installed
 			const commando = this.allocateCommando(Commando_NVM)
 				.cd(config.fullPath);
-
-			const playwrightConfig = runtimeContext.baiConfig.files?.tests?.playwright;
-			const browsersToInstall = playwrightConfig?.browsers ?? ['chromium'];
-
+			const browsersToInstall = runtimeContext.baiConfig.files?.tests?.playwright?.browsers ?? ['chromium'];
 			for (const browser of browsersToInstall) {
 				await this.executeAsyncCommando(
 					commando,
-					`npx playwright install ${browser}`,
+					`${quoteShell(this.npmCommand('playwright'))} install ${browser}`,
 					(stdout, stderr, exitCode) => {
-						if (exitCode !== 0) {
+						if (exitCode !== 0)
 							this.logWarning(`Failed to install ${browser} browser, tests may fail`);
-						}
 					}
 				);
 			}
@@ -366,10 +530,13 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 			}
 
 			const pattern = `${resolve(testsFolder, defaultTestPatterns[testType])}`;
-			const fileIterator = glob(pattern, {});
 			const files = [];
-			for await (const file of fileIterator)
+			for await (const file of glob(pattern, {}))
 				files.push(file);
+			const nodePatternRel = nodeTestPatterns[testType];
+			if (nodePatternRel)
+				for await (const file of glob(`${resolve(testsFolder, nodePatternRel)}`, {}))
+					files.push(file);
 
 			if (files.length === 0) {
 				this.logDebug(`No tests found for test type: ${testType} using pattern: ${pattern}`);
@@ -384,7 +551,9 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 				if (testType === 'firebase' && this.firebaseTestMongoHost)
 					commando.custom(`export MONGODB_EMULATOR_HOST=${this.firebaseTestMongoHost}`);
 
-				const testCommand = await TestsCommandComposer[testType](this.config, this.runtimeContext);
+				let testCommand = await TestsCommandComposer[testType](this.config, this.runtimeContext);
+				if (testType === 'playwright' && this.playwrightVite)
+					testCommand = `VITE_PORT=${this.playwrightVite.port} ${testCommand} --config ${quoteShell(this.playwrightVite.playwrightConfig)}`;
 
 				await this.executeAsyncCommando(commando, testCommand, (stdout, stderr, exitCode) => {
 					if (exitCode !== 0)
@@ -397,19 +566,119 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
 					this.unregisterTerminatable(this.stopFirebaseTestResources);
 					await this.stopFirebaseTestResources();
 				}
+				if (testType === 'playwright')
+					await this.stopPlaywrightVite();
 			}
 		}
 	}
+
+	private async hasComponentTestPage(packagePath: string) {
+		if (await FileSystemUtils.file.exists(resolve(packagePath, 'src/test/index.html')))
+			return true;
+
+		for await (const _file of glob(resolve(packagePath, 'src/test/**/index.html'), {}))
+			return true;
+
+		return false;
+	}
+
+	private async claimViteTestPort(preferred: number) {
+		if (!await this.isHostPortInUse(preferred)) {
+			try {
+				return await this.resolveAvailableHostPort(preferred, 0);
+			} catch {
+				// Another unit took it between the check and the reservation.
+			}
+		}
+
+		return this.resolveAvailableHostPort(viteTestPortPoolStart, viteTestPortPoolSpan - 1);
+	}
+
+	private async startPlaywrightVite(config: Unit_TypescriptLib['config'], runtimeContext: ProjectUnit_RuntimeContext) {
+		const projectRoot = runtimeContext.parentUnit.config.fullPath;
+		const playwrightSettings = runtimeContext.baiConfig.files?.tests?.playwright;
+		const viteConfig = resolve(projectRoot, playwrightSettings?.vite?.configPath ?? sharedPlaywrightViteConfig);
+		const playwrightConfig = resolve(projectRoot, sharedPlaywrightConfig);
+		const port = await this.claimViteTestPort(playwrightSettings?.vite?.port ?? viteTestPortPoolStart);
+		const commando = this.allocateCommando(Commando_NVM).applyNVM()
+			.setUID(`${config.key}-vite`)
+			.cd(config.fullPath);
+
+		const server: {pid: number; exited?: {code: number; output: string}} = {pid: 0};
+		const terminated = this.executeAsyncCommando(
+			commando,
+			`${quoteShell(this.npmCommand('vite'))} --config ${quoteShell(viteConfig)} --port ${port} --host 127.0.0.1 --strictPort`,
+			(stdout, stderr, exitCode) => {
+				server.exited = {code: exitCode, output: `${stdout}\n${stderr}`};
+			},
+			found => {
+				server.pid = found;
+			},
+		);
+
+		const viteExit = () => {
+			const failure = server.exited;
+			if (!failure)
+				return;
+			throw new BadImplementationException(`Vite test server on port ${port} exited ${failure.code} before it was ready\n${failure.output}`);
+		};
+
+		let stopped = false;
+		const stop = async () => {
+			if (stopped)
+				return;
+			stopped = true;
+			this.playwrightVite = undefined;
+			this.unregisterTerminatable(stop);
+			this.releaseReservedHostPorts([port]);
+			if (server.pid)
+				await commando.killSubprocess(server.pid).catch(() => undefined);
+			await terminated.catch(() => undefined);
+		};
+		this.registerTerminatable(stop);
+
+		const deadline = Date.now() + 60_000;
+		try {
+			while (!server.pid && !server.exited && Date.now() < deadline)
+				await this.interruptibleSleep(50);
+
+			while (Date.now() < deadline) {
+				viteExit();
+
+				try {
+					const response = await fetch(`http://127.0.0.1:${port}/`);
+					if (response.status < 500) {
+						await fetch(`http://127.0.0.1:${port}/src/test/index.html`).catch(() => undefined);
+						await this.interruptibleSleep(1000);
+						viteExit();
+						this.playwrightVite = {port, playwrightConfig, stop};
+						this.logInfo(`Vite test server for ${config.key} on port ${port}`);
+						return;
+					}
+				} catch (err) {
+					if (err instanceof BadImplementationException)
+						throw err;
+					// The process is up and the port is not accepting connections yet.
+				}
+				await this.interruptibleSleep(200);
+			}
+
+			throw new BadImplementationException(`Vite test server on port ${port} did not become ready`);
+		} catch (err) {
+			await stop();
+			throw err;
+		}
+	}
+
+	private stopPlaywrightVite = async () => {
+		await this.playwrightVite?.stop();
+	};
 
 	private generatePlaywrightConfig(options: {
 		browsers: string[];
 		headless: boolean;
 		baseURL?: string;
-		viewport: { width: number; height: number };
-		vite?: {
-			port: number;
-			configPath: string; // Relative path from package to vite config
-		};
+		viewport: {width: number; height: number};
 	}): string {
 		const browserNames = options.browsers.map(browser => {
 			const deviceName = browser === 'webkit' ? 'Safari' : browser.charAt(0).toUpperCase() + browser.slice(1);
@@ -418,46 +687,16 @@ export class Unit_TypescriptLib<C extends Unit_TypescriptLib_Config = Unit_Types
       use: { ...devices['Desktop ${deviceName}'] },
     }`;
 		}).join(',\n');
+		const baseURLConfig = options.baseURL ? `    baseURL: '${options.baseURL}',\n` : '';
 
-		// Build webServer block if vite config is provided
-		const viteConfig = options.vite;
-		const webServerBlock = viteConfig ? `
-  webServer: {
-    command: \`npx vite --config \${resolve(__dirname, '${viteConfig.configPath}')} --port \${vitePort} --host 127.0.0.1\`,
-    url: \`http://127.0.0.1:\${vitePort}/src/test/index.html\`,
-    reuseExistingServer: true,
-    timeout: 60000,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  },
-` : '';
+		return `import {defineConfig, devices} from '@playwright/test';
 
-		// Use vite URL as baseURL when vite is configured, otherwise use provided baseURL
-		const baseURL = viteConfig
-			? '`http://127.0.0.1:${vitePort}`'
-			: options.baseURL ? `'${options.baseURL}'` : undefined;
-		const baseURLConfig = baseURL ? `    baseURL: ${baseURL},` : '';
-
-		// Add imports based on whether vite is used
-		const imports = viteConfig
-			? `import {defineConfig, devices} from '@playwright/test';
-import {resolve} from 'path';
-import {fileURLToPath} from 'url';
-
-const __dirname = fileURLToPath(new URL('.', import.meta.url));
-const vitePort = process.env.VITE_PORT || '${viteConfig.port}';
-`
-			: `import {defineConfig, devices} from '@playwright/test';
-`;
-
-		return `${imports}
 export default defineConfig({
   testDir: './src/test',
   testMatch: '**/*.test.playwright.ts',
-${webServerBlock}
   use: {
     headless: ${options.headless},
-${baseURLConfig ? baseURLConfig + '\n' : ''}    viewport: { width: ${options.viewport.width}, height: ${options.viewport.height} },
+${baseURLConfig}    viewport: { width: ${options.viewport.width}, height: ${options.viewport.height} },
   },
 
   projects: [
@@ -521,26 +760,35 @@ ${browserNames}
 			})
 			.addLogProcessor((log) => !log.includes('Now using node') && !log.includes('.nvmrc\' with version'));
 
-		await this.executeAsyncCommando(commando, `${this.npmCommand('tsc')} -p "${pathToTSConfig}" --rootDir "${pathToCompile}" --outDir "${this.config.output}"`,
-			(stdout, stderr, exitCode) => {
-				if (stderr.length)
-					this.logError(stderr);
+		try {
+			await this.executeAsyncCommando(commando, `${this.npmCommand('tsc')} -p "${pathToTSConfig}" --rootDir "${pathToCompile}" --outDir "${this.config.output}"`,
+				(stdout, stderr, exitCode) => {
+					if (stderr.length)
+						this.logError(stderr);
 
-				if (exitCode > 0)
-					throw new CommandoException(`Error compiling`, stdout, stderr, exitCode);
-			});
+					if (exitCode > 0)
+						throw new CommandoException(`Error compiling`, stdout, stderr, exitCode);
+				});
+		} finally {
+			await this.releaseCommando(commando);
+		}
 	}
 
 	protected async copyAssetsToOutput() {
 		const command = `find . \\( -name ${assets.map(pattern => `'${pattern}'`)
 			.join(' -o -name ')} \\) | cpio -pdmuv "${this.config.output}" > /dev/null 2>&1`;
-		await this.allocateCommando(Commando_Basic)
-			.cd(`${this.config.fullPath}/src/main`)
-			// .setStdErrorValidator(stderr => {
-			// 	return !stderr.match(/\d+\sblock/);
-			// })
-			.append(command)
-			.execute();
+		const commando = this.allocateCommando(Commando_Basic)
+			.cd(`${this.config.fullPath}/src/main`);
+		try {
+			await commando
+				// .setStdErrorValidator(stderr => {
+				// 	return !stderr.match(/\d+\sblock/);
+				// })
+				.append(command)
+				.execute();
+		} finally {
+			await this.releaseCommando(commando);
+		}
 
 		await FileSystemUtils.file.delete(resolve(this.config.output, CONST_TS_CONFIG));
 	}

@@ -24,8 +24,10 @@ import type {ServerApi_Middleware} from '@nu-art/http-server';
 import {CollectSessionData, SessionKey_Account_BE} from '@nu-art/user-account-backend';
 import type {DatabaseDef_AccessGroup} from '@nu-art/permissions-shared';
 import {AccessScope_Self, DatabaseDef_UserPermissions, SessionData_StrictMode} from '@nu-art/permissions-shared';
-import {MemKey_UserAccessIds, MemKey_UserEntityContexts, MemKey_UserScopePermissions} from '../consts.js';
+import {MemKey_UserAccessChangedAt, MemKey_UserAccessIds, MemKey_UserEntityContexts, MemKey_UserScopePermissions} from '../consts.js';
 import type {PermissionScope} from '@nu-art/permissions-shared';
+import {PermissionScope_Collection, PermissionScope_ServiceAccount} from '@nu-art/permissions-shared';
+import {ModuleBE_CollectionActions} from '@nu-art/db-api-backend';
 import type {PermissionAssertionContext} from '../assertion-types.js';
 import {ModuleBE_UserPermissionsDB} from '../_entity/user-permissions/ModuleBE_UserPermissionsDB.js';
 
@@ -46,6 +48,7 @@ export class ModuleBE_PermissionsAssert_Class
 		// query.unique would apply depends on exactly that context, so it cannot gate this load.
 		const entity = await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(permissionsId);
 		MemKey_UserScopePermissions.set(entity?.scopeEntries ?? []);
+		MemKey_UserAccessChangedAt.set({all: entity?.accessChangedAt, collections: entity?.collectionAccessChangedAt});
 
 		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id);
 		MemKey_UserAccessIds.set(entity?.accessIds ?? {[AccessScope_Self]: [personalGroupId]});
@@ -83,6 +86,17 @@ export class ModuleBE_PermissionsAssert_Class
 			this.logErrorBold(`scope permission denied: ${scope.key} (has: ${bestValue}, needs: ${requiredValue})`);
 			throw HttpCodes._4XX.FORBIDDEN(`Insufficient access for scope: ${scope.key}`);
 		}
+	}
+
+	protected init() {
+		super.init();
+		ModuleBE_CollectionActions.setUpgradeGuard(() => this.assertCollectionUpgrade());
+	}
+
+	/** A collection upgrade writes outside the document access rules, so the caller needs collection:upgrade and service-account:run. */
+	assertCollectionUpgrade(): void {
+		this.assertScopePermission(PermissionScope_Collection, 'upgrade');
+		this.assertScopePermission(PermissionScope_ServiceAccount, 'run');
 	}
 
 	createAssertionContext(): PermissionAssertionContext {

@@ -36,7 +36,6 @@ export class ModuleBE_PasswordCredentialDB_Class
 			__access: {
 				readers: [accountId, GroupId_BootstrapServiceAccount],
 				writers: [accountId, GroupId_BootstrapServiceAccount],
-				creators: [],
 				deleters: [GroupId_BootstrapServiceAccount],
 				owners: [accountId],
 			}
