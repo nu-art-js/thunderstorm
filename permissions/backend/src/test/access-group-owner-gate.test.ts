@@ -14,7 +14,7 @@ import {AccessGroup_DbKey, AccessScope_Self, definePermissionScope, PermissionSc
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds} from '../main/consts.js';
 import {wireDocumentAccess} from '../main/document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../main/access-group-stamp.js';
-import {type AccessGroupGateRow, type AccessGroupGateScope, assertAccessGroupWriteAllowed, callerHoldsScope} from '../main/access-group-update-gate.js';
+import {type AccessGroupGateRow, type AccessGroupGateScope, assertAccessGroupWriteAllowed, callerHoldsScope, ensureNativeMintCreatorMember, isNativeOwnerScopeMint} from '../main/access-group-update-gate.js';
 
 const adminGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/permissions-admin');
 const assignScopeGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>('group/access-group:assign-scope');
@@ -23,6 +23,8 @@ const GateTestScope = definePermissionScope('access-group-gate-test', ['read', '
 const scopeRows: Record<string, AccessGroupGateScope> = {
 	'scope-read': {_id: 'scope-read' as UniqueId, key: GateTestScope.key, value: 'read'},
 	'scope-write': {_id: 'scope-write' as UniqueId, key: GateTestScope.key, value: 'write'},
+	'w-prompts-creator': {_id: 'w-prompts-creator' as UniqueId, key: 'W/prompts', value: 'creator'},
+	'w1-prompts-creator': {_id: 'w1-prompts-creator' as UniqueId, key: 'W1/prompts', value: 'creator'},
 };
 const loadScopes = async (ids: UniqueId[]) => ids.map(id => scopeRows[id]);
 
@@ -141,5 +143,48 @@ describe('access group owner gate', () => {
 		expect(PermissionScope_AccessGroup.values).to.deep.equal(['create', 'assign-scope']);
 		expect(callerHoldsScope(['access-group:assign-scope'], PermissionScope_AccessGroup.key, 'create')).to.equal(true);
 		expect(callerHoldsScope(['access-group:create'], PermissionScope_AccessGroup.key, 'assign-scope')).to.equal(false);
+	});
+
+	it('lets a person create writers with an unregistered owner scope they do not hold', async () => {
+		const created = {key: 'W/prompts:writers', type: 'custom', scopeEntries: ['w-prompts-creator' as UniqueId]};
+		expect(isNativeOwnerScopeMint(undefined, created, [scopeRows['w-prompts-creator']])).to.equal(true);
+		await assertAccessGroupWriteAllowed(undefined, created, creator, loadScopes);
+	});
+
+	it('refuses a registered stem-matched scope on create without assign-scope', async () => {
+		const created = {key: `${GateTestScope.key}:writers`, type: 'custom', scopeEntries: ['scope-write' as UniqueId]};
+		expect(isNativeOwnerScopeMint(undefined, created, [scopeRows['scope-write']])).to.equal(false);
+		await expectForbidden(
+			() => assertAccessGroupWriteAllowed(undefined, created, creator, loadScopes),
+			'access-group:assign-scope');
+	});
+
+	it('refuses adding an unregistered owner scope on update without assign-scope', async () => {
+		const original = {key: 'W/prompts:writers', type: 'custom', scopeEntries: [] as UniqueId[]};
+		await expectForbidden(
+			() => assertAccessGroupWriteAllowed(original, {...original, scopeEntries: ['w-prompts-creator' as UniqueId]}, creator, loadScopes),
+			'access-group:assign-scope');
+	});
+
+	it('refuses an unregistered scope whose stem is not this group', async () => {
+		const created = {key: 'W2/prompts:writers', type: 'custom', scopeEntries: ['w1-prompts-creator' as UniqueId]};
+		expect(isNativeOwnerScopeMint(undefined, created, [scopeRows['w1-prompts-creator']])).to.equal(false);
+		await expectForbidden(
+			() => assertAccessGroupWriteAllowed(undefined, created, creator, loadScopes),
+			'access-group:assign-scope');
+	});
+
+	it('puts the creating person in members on native mint when they were omitted', () => {
+		const instance = {key: 'W/prompts:writers', type: 'custom', scopeEntries: ['w-prompts-creator' as UniqueId], members: [] as UniqueId[]};
+		ensureNativeMintCreatorMember(undefined, instance, [scopeRows['w-prompts-creator']], creatorGroupId);
+		expect(instance.members).to.deep.equal([creatorGroupId]);
+		ensureNativeMintCreatorMember(undefined, instance, [scopeRows['w-prompts-creator']], creatorGroupId);
+		expect(instance.members).to.deep.equal([creatorGroupId]);
+	});
+
+	it('does not add a member on native mint for a system create', () => {
+		const instance = {key: 'W/prompts:writers', type: 'custom', scopeEntries: ['w-prompts-creator' as UniqueId], members: [] as UniqueId[]};
+		ensureNativeMintCreatorMember(undefined, instance, [scopeRows['w-prompts-creator']], undefined);
+		expect(instance.members).to.deep.equal([]);
 	});
 });

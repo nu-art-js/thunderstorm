@@ -1,3 +1,9 @@
+/*
+ * @nu-art/permissions-backend - Who may change an access group's key, type, or scope entries
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
+ * Licensed under the Apache License, Version 2.0
+ */
+
 import {type UniqueId} from '@nu-art/ts-common';
 import {hashToUniqueId} from '@nu-art/db-api-shared';
 import {HttpCodes} from '@nu-art/api-types';
@@ -11,6 +17,7 @@ export type AccessGroupGateRow = {
 	key?: string;
 	type?: string;
 	scopeEntries?: readonly UniqueId[];
+	members?: UniqueId[];
 };
 
 export type AccessGroupGateCaller = {
@@ -47,9 +54,59 @@ function scopeSet(row: AccessGroupGateRow | undefined): Set<UniqueId> {
 }
 
 /**
+ * Birth of an owner island: a new group may list unregistered scopes whose key is the group's stem.
+ * Example: group `W/prompts:writers` with scope key `W/prompts` is mint. `project:create` is registered and is not.
+ * An update, a missing scope row, a registered key, or a stem mismatch is not mint.
+ */
+export function isNativeOwnerScopeMint(
+	before: AccessGroupGateRow | undefined,
+	after: AccessGroupGateRow,
+	addedScopes: readonly (AccessGroupGateScope | undefined)[],
+): boolean {
+	if (before)
+		return false;
+	if (!addedScopes.length)
+		return false;
+
+	const groupKey = after.key;
+	if (!groupKey)
+		return false;
+
+	return addedScopes.every(scope => {
+		if (!scope)
+			return false;
+		if (getPermissionScopeValues(scope.key) !== undefined)
+			return false;
+		const stem = `${scope.key}:`;
+		return groupKey.startsWith(stem) && groupKey.length > stem.length;
+	});
+}
+
+/**
+ * The group that lists a new owner scope must have the creating person as a member, or nobody holds it and nobody can grant it later.
+ * System create leaves members as they are. A member already listed is left as one copy.
+ */
+export function ensureNativeMintCreatorMember(
+	before: AccessGroupGateRow | undefined,
+	instance: {key?: string; scopeEntries?: readonly UniqueId[]; members: UniqueId[]},
+	addedScopes: readonly (AccessGroupGateScope | undefined)[],
+	creatorGroupId: UniqueId | undefined,
+): void {
+	if (!creatorGroupId)
+		return;
+	if (!isNativeOwnerScopeMint(before, instance, addedScopes))
+		return;
+	if (instance.members.includes(creatorGroupId))
+		return;
+
+	instance.members.push(creatorGroupId);
+}
+
+/**
  * Who may change what on an access group.
  * key or type: only a caller holding the permissions-admin group.
- * scopeEntries: only a caller with access-group:assign-scope who already holds every scope being added.
+ * scopeEntries: only a caller with access-group:assign-scope who already holds every scope being added,
+ * except native mint on create (see isNativeOwnerScopeMint).
  * label and members: no check here. Document access already requires writers or owners.
  * Example: a group owner without assign-scope adds a member and passes. The same owner adds a scope entry and gets FORBIDDEN.
  */
@@ -69,13 +126,16 @@ export async function assertAccessGroupWriteAllowed(
 	if (!added.length && !removed.length)
 		return;
 
+	const scopes = added.length ? await loadScopes(added) : [];
+	if (isNativeOwnerScopeMint(before, after, scopes))
+		return;
+
 	if (!callerHoldsScope(caller.scopeEntries, PermissionScope_AccessGroup.key, 'assign-scope'))
 		throw HttpCodes._4XX.FORBIDDEN(`Changing scope entries needs ${PermissionScope_AccessGroup.key}:assign-scope`);
 
 	if (!added.length)
 		return;
 
-	const scopes = await loadScopes(added);
 	for (let i = 0; i < added.length; i++) {
 		const scope = scopes[i];
 		if (!scope || !callerHoldsScope(caller.scopeEntries, scope.key, scope.value))
