@@ -62,7 +62,7 @@ const deleteAllowed: Record<ActorName, boolean> = {
 const createAllowed: Record<ActorName, boolean> = {
 	author: true,
 	reader: false,
-	owner: true,
+	owner: false,
 	deleter: false,
 	poster: true,
 	admin: false,
