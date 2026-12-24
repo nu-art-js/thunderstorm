@@ -3,6 +3,7 @@ import {stormTester} from '@nu-art/storm-testalot';
 import {DefaultStormTestConfig_SessionAndAccount} from './utils/helpers.js';
 import {ModuleBE_AccountDB} from './_main.js';
 import {isServiceEmail} from '@nu-art/user-account-shared';
+import {asSystem} from '@nu-art/document-access-backend';
 
 const StormTestConfig = {
 	...DefaultStormTestConfig_SessionAndAccount,
@@ -30,7 +31,7 @@ describe('Service Account Email Mangling', () => {
 			const account = await ModuleBE_AccountDB.impl.create({email: 'bot@example.com', type: 'service'});
 			const mangledEmail = account.email;
 
-			const updated = await ModuleBE_AccountDB.set.item({...account, description: 'updated'});
+			const updated = await asSystem(() => ModuleBE_AccountDB.set.item({...account, description: 'updated'}));
 			expect(updated.email).to.equal(mangledEmail);
 		});
 	});
@@ -39,7 +40,7 @@ describe('Service Account Email Mangling', () => {
 		await stormTester(StormTestConfig, async () => {
 			await ModuleBE_AccountDB.impl.create({email: 'bot@example.com', type: 'service'});
 
-			const results = await ModuleBE_AccountDB.query.custom({where: {email: 'bot@example.com'}, limit: 1});
+			const results = await asSystem(() => ModuleBE_AccountDB.query.custom({where: {email: 'bot@example.com'}, limit: 1}));
 			expect(results.length).to.equal(0);
 		});
 	});

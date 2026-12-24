@@ -28,6 +28,7 @@ import {
 } from '../../dispatchers/account-deletion.js';
 import {ResponseHeaderKey_JWTToken} from '@nu-art/api-types';
 import {dbObjectToId, hashToUniqueId} from '@nu-art/db-api-shared';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 export type BaseSessionClaims = {
 	accountId: DatabaseDef_Account['id'],
@@ -99,7 +100,7 @@ export class ModuleBE_SessionDB_Class
 	}
 
 	private collectSessionData = async (content: BaseSessionClaims) => {
-		const collectedData = (await dispatch_CollectSessionData.dispatchModuleAsync(content));
+		const collectedData = (await asCallerOrSystem(() => dispatch_CollectSessionData.dispatchModuleAsync(content)));
 		return collectedData.reduce((sessionData, moduleSessionData) => {
 			if (!moduleSessionData)
 				return sessionData;
@@ -214,17 +215,18 @@ export class ModuleBE_SessionDB_Class
 			// A session id stays resolvable across rotations — every rotation carries the previous ids
 			// in validSessionJwtMd5s, so an id held by an external credential keeps finding the live row.
 			byId: async (sessionId: string) => {
-				return await this.query.uniqueCustom({
+				// A request is matched to its session before the person's groups are known.
+				return await asCallerOrSystem(() => this.query.uniqueCustom({
 					where: {validSessionJwtMd5s: {$ac: sessionId as DatabaseDef_Session['id']}},
 					orderBy: [{key: '__created', order: 'desc'}],
 					limit: 1
-				});
+				}));
 			}
 		},
 		return: async (dbSession: DB_Session) => {
 			const jwt = dbSession.sessionIdJwt;
 			MemKey_HttpResponse.get().setHeader(ResponseHeaderKey_JWTToken, jwt);
-			await dispatch_attachFirebaseListenerToken.dispatchModuleAsyncSerial(dbSession.accountId);
+			await asCallerOrSystem(() => dispatch_attachFirebaseListenerToken.dispatchModuleAsyncSerial(dbSession.accountId));
 			MemKey_SessionData.set(await JwtTools.decode(jwt));
 			MemKey_Jwt.set(jwt);
 			return jwt;
@@ -247,13 +249,15 @@ export class ModuleBE_SessionDB_Class
 
 			// Write the rotated row before deleting superseded docs — otherwise concurrent
 			// requests still holding a previous JWT miss validSessionJwtMd5s mid-rotation (401 → FE logout).
-			const saved = await this.set.item(dbSession);
+			return await asCallerOrSystem(async () => {
+				const saved = await this.set.item(dbSession);
 
-			const idsToDelete = saved.validSessionJwtMd5s.slice(1);
-			if (idsToDelete.length)
-				await this.delete.all(idsToDelete);
+				const idsToDelete = saved.validSessionJwtMd5s.slice(1);
+				if (idsToDelete.length)
+					await this.delete.all(idsToDelete);
 
-			return saved;
+				return saved;
+			});
 		},
 		create: Object.assign(async (content: Props_CreateSession, ttlInMs?: number) => {
 				this.logInfo(`Creating JWT for Account: ${content.initialClaims.accountId}`);
@@ -337,7 +341,7 @@ export class ModuleBE_SessionDB_Class
 				if (!dbSession)
 					throw HttpCodes._4XX.UNAUTHORIZED('No session in context to invalidate');
 
-				await this.set.item({...dbSession, validSessionJwtMd5s: []});
+				await asCallerOrSystem(() => this.set.item({...dbSession, validSessionJwtMd5s: []}));
 
 				this.logInfo(`Session invalidated for account: ${dbSession.accountId}, sessionId: ${dbSession._id}`);
 			}
@@ -408,7 +412,7 @@ export class ModuleBE_SessionDB_Class
 		};
 	}
 
-	public cleanOldOrExpiredSessions = async () => {
+	public cleanOldOrExpiredSessions = () => asCallerOrSystem(async () => {
 		const sessions = await this.query.custom(_EmptyQuery);
 		const accounts = await ModuleBE_AccountDB.query.where({type: {$neq: AccountType_Service}});
 		const validAccountIds = new Set(accounts.map(dbObjectToId));
@@ -454,7 +458,7 @@ export class ModuleBE_SessionDB_Class
 		const ids = Array.from(sessionIdsToDelete);
 		await this.delete.all(ids);
 		this.logWarning(`### Deleted ${sessionIdsToDelete.size} Sessions! ###`);
-	};
+	});
 }
 
 export const ModuleBE_SessionDB = new ModuleBE_SessionDB_Class();

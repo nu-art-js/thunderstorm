@@ -6,6 +6,7 @@ import {stringToUniqueId} from '@nu-art/db-api-shared';
 import {DefaultStormTestConfig_Session, ModuleDummy_AccountsUser, ModuleDummy_Claims} from '../utils/helpers.js';
 import {BaseSessionClaims, ModuleBE_SessionDB} from '../_main.js';
 import {DatabaseDef_Account, DB_Session} from '@nu-art/user-account-shared';
+import {asSystem} from '@nu-art/document-access-backend';
 
 
 const initialClaims: BaseSessionClaims = {
@@ -60,7 +61,7 @@ const testSessionReissued = async (check: (session: DB_Session) => Promise<DB_Se
 	expect(session2._id).to.deep.equal(session2.validSessionJwtMd5s[0]);
 	expect(session2.validSessionJwtMd5s).to.deep.equal([session2._id, session1._id]);
 
-	const allSessions = await ModuleBE_SessionDB.query.where({});
+	const allSessions = await asSystem(() => ModuleBE_SessionDB.query.where({}));
 	expect(allSessions.length).to.equal(1);
 };
 

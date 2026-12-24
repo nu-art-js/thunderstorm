@@ -29,6 +29,7 @@ import {
 } from '@nu-art/file-upload-shared';
 import {fileTypeFromBuffer} from 'file-type';
 import {StorageAdapter_GCS} from './StorageAdapter_GCS.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 
 type FileUploadConfig = {
@@ -235,6 +236,10 @@ export class ModuleBE_FileUpload_Class
 	};
 
 	async cleanupStaleAssets(maxAgeMs: number = Hour) {
+		await asCallerOrSystem(() => this.deleteStaleAssets(maxAgeMs));
+	}
+
+	private async deleteStaleAssets(maxAgeMs: number) {
 		const cutoff = currentTimeMillis() - maxAgeMs;
 		const staleAssets = await this.query.custom({where: {status: AssetStatus.Pending, __created: {$lt: cutoff}} as any});
 

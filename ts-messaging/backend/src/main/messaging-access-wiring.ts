@@ -35,6 +35,7 @@ import {
 	type DatabaseDef_MessageReaction,
 	type DatabaseDef_Topic,
 } from '@nu-art/ts-messaging-shared';
+import {isSystemAccess} from '@nu-art/document-access-backend';
 
 /** The owner of an anchor supplies the topic's groups. A task conversation passes the scope's tasks groups. */
 export type TopicAccessResolver = (
@@ -374,7 +375,7 @@ export class ModuleBE_MessagingAccess_Class
 
 	private mergeTopicGroupsIntoCallerAccessIds(topicId: UniqueId): void {
 		const current = MemKey_UserAccessIds.peak();
-		if (!current)
+		if (!current || isSystemAccess())
 			return;
 
 		const merged: ScopedAccessIds = {...current};

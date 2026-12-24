@@ -40,7 +40,8 @@ import {
 } from '@nu-art/firebase-backend';
 import {MemKey_CallerAccessBound, MemKey_ServiceAccountId, MemKey_SessionExtraReaders, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
 import {ModuleBE_PermissionsAssert} from './ModuleBE_PermissionsAssert.js';
-import {type AccessContextResolver, wireDocumentAccess, withDocumentAccessBypass} from '../document-access-enforcement.js';
+import {type AccessContextResolver, ModuleBE_DocumentAccess, withDocumentAccessBypass} from '@nu-art/document-access-backend';
+import {registerPermissionsAccessHooks} from '../document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
 import {DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
@@ -145,8 +146,6 @@ class ModuleBE_Permissions_Class
 	extends Module<Config>
 	implements OnAccessGroupChanged, OnNewUserRegistered, OnUserLogin, OnAccountDeleted {
 
-	private readonly accessResolvers = new Map<string, AccessContextResolver<any>>();
-	private readonly moduleScopeKeys = new Map<string, string[]>();
 	// Per-entry expiry cache (keyed by SA personal group id). Each entry carries
 	// its own `expiresAt` so different SAs can have different TTLs — or no time
 	// expiry at all (immutable SAs use Number.POSITIVE_INFINITY). Invalidated
@@ -262,7 +261,8 @@ class ModuleBE_Permissions_Class
 		this.setAccessContextResolver(ModuleBE_UserPermissionsDB, this.permissionsAccessResolver);
 		this.setAccessContextResolver(ModuleBE_AccountDB, this.accountAccessResolver);
 		this.setAccessContextResolver(ModuleBE_SessionDB, this.sessionAccessResolver);
-		this.wireDocumentAccessToAllModules();
+		registerPermissionsAccessHooks();
+		ModuleBE_DocumentAccess.wireAllModules();
 	}
 
 	setAccessContextResolver<Database extends DB_Prototype>(
@@ -270,9 +270,7 @@ class ModuleBE_Permissions_Class
 		resolver: AccessContextResolver<Database>,
 		scopeKeys?: string[]
 	): void {
-		this.accessResolvers.set(dbModule.dbDef.dbKey, resolver);
-		if (scopeKeys)
-			this.moduleScopeKeys.set(dbModule.dbDef.dbKey, scopeKeys);
+		ModuleBE_DocumentAccess.setAccessContextResolver(dbModule, resolver, scopeKeys);
 	}
 
 	// --- Share API ---
@@ -405,17 +403,6 @@ class ModuleBE_Permissions_Class
 		}
 
 		return _keys(update).length > 0 ? update : undefined;
-	}
-
-	private wireDocumentAccessToAllModules() {
-		for (const dbModule of RuntimeBE_ModulesDB()) {
-			const dbKey = dbModule.dbDef.dbKey;
-			wireDocumentAccess(
-				dbModule,
-				() => this.accessResolvers.get(dbKey),
-				() => this.moduleScopeKeys.get(dbKey)
-			);
-		}
 	}
 
 	// --- Project setup ---

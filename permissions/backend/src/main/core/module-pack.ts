@@ -18,6 +18,7 @@
  */
 
 import {Module} from '@nu-art/ts-common';
+import {ModuleBE_DocumentAccess} from '@nu-art/document-access-backend';
 import {ModuleBE_PermissionsAssert} from '../modules/ModuleBE_PermissionsAssert.js';
 import {ModuleBE_Permissions} from '../modules/ModuleBE_Permissions.js';
 import {ModulePackBE_PermissionScope} from '../_entity/permission-scope/module-pack.js';
@@ -31,6 +32,7 @@ export const ModulePackBE_Permissions: Module[] = [
 	...ModulePackBE_AccessGroup,
 	ModuleBE_PermissionsAssert,
 	ModuleBE_Permissions,
+	ModuleBE_DocumentAccess,
 	...ModulePackBE_Circles,
 ];
 

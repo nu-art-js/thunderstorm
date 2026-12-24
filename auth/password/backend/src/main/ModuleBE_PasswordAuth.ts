@@ -24,6 +24,7 @@ import {ModuleBE_FailedLoginAttemptDB} from './_entity/failed-login-attempt/Modu
 import {ModuleBE_PasswordCredentialDB} from './_entity/password-credentials/ModuleBE_PasswordCredentialDB.js';
 import {ModuleBE_PasswordResetTokenDB} from './_entity/password-reset-token/ModuleBE_PasswordResetTokenDB.js';
 import {ModuleBE_Email} from '@nu-art/ts-email-backend';
+import {asCallerOrSystem, asSystem} from '@nu-art/document-access-backend';
 
 type Config = {
 	enabled: boolean
@@ -91,8 +92,7 @@ export class ModuleBE_PasswordAuth_Class
 		ModuleBE_AccountDB.impl.fixEmail(body);
 		this.assertRegistrationPassword(body);
 
-		// Account __access is stamped only when MemKey_UserAccessIds is set (preWrite interceptor).
-		// Login creates the session as bootstrap SA, which filters Account reads by __access —
+		// Login creates the session as bootstrap SA, which filters Account reads by __access,
 		// so registration must create under the same SA context.
 		const dbAccount = await ModuleBE_Permissions.runAsServiceAccount(ServiceAccountId_Bootstrap, async () =>
 			ModuleBE_AccountDB.runTransaction(() =>
@@ -134,13 +134,14 @@ export class ModuleBE_PasswordAuth_Class
 	@ApiHandler(ApiDef_PasswordAuth.requestReset)
 	async requestReset(body: API_PasswordAuth['requestReset']['Body']): Promise<void> {
 		ModuleBE_AccountDB.impl.fixEmail(body);
-		const account = (await ModuleBE_AccountDB.query.custom({where: {email: body.email}, limit: 1}))[0];
+		// Whoever asks is not signed in, so the account and its token are handled as the system.
+		const account = (await asSystem(() => ModuleBE_AccountDB.query.custom({where: {email: body.email}, limit: 1})))[0];
 		if (!account) {
 			this.logDebug(`requestReset: no account for email='${body.email}', silent success`);
 			return;
 		}
 
-		const resetToken = await ModuleBE_PasswordResetTokenDB.createToken(account._id);
+		const resetToken = await asSystem(() => ModuleBE_PasswordResetTokenDB.createToken(account._id));
 		const resetUrl = `${process.env.FRONTEND_URL ?? ''}/reset-password?token=${resetToken.token}`;
 
 		await ModuleBE_Email.send({
@@ -154,6 +155,11 @@ export class ModuleBE_PasswordAuth_Class
 
 	@ApiHandler(ApiDef_PasswordAuth.executeReset)
 	async executeReset(body: API_PasswordAuth['executeReset']['Body']): Promise<void> {
+		// The reset token is the only credential here. Nobody is signed in.
+		await asSystem(() => this.resetPassword(body));
+	}
+
+	private async resetPassword(body: API_PasswordAuth['executeReset']['Body']): Promise<void> {
 		const resetToken = await ModuleBE_PasswordResetTokenDB.assertToken(body.token);
 
 		this.password.assertPasswordCheck({email: '', password: body.password, passwordCheck: body.passwordCheck});
@@ -172,12 +178,12 @@ export class ModuleBE_PasswordAuth_Class
 	private credentials = {
 		upsert: async (account: DB_Account, password: string, existing?: DB_PasswordCredentials): Promise<DB_PasswordCredentials> => {
 			const salt = generateHex(32);
-			return ModuleBE_PasswordCredentialDB.set.item({
+			return asCallerOrSystem(() => ModuleBE_PasswordCredentialDB.set.item({
 				...(existing ?? {}),
 				accountId: account._id,
 				salt,
 				saltedPassword: hashPasswordWithSalt(salt, password),
-			});
+			}));
 		},
 		queryByAccountId: (accountId: DB_Account['_id']): Promise<DB_PasswordCredentials | undefined> => {
 			return ModuleBE_PasswordCredentialDB.queryByAccountId(accountId);
@@ -206,7 +212,7 @@ export class ModuleBE_PasswordAuth_Class
 		},
 		assertPasswordMatch: async (credentials: DB_PasswordCredentials, password: string) => {
 			if (hashPasswordWithSalt(credentials.salt, password) !== credentials.saltedPassword) {
-				await ModuleBE_FailedLoginAttemptDB.updateFailedLoginAttempt(credentials.accountId);
+				await asCallerOrSystem(() => ModuleBE_FailedLoginAttemptDB.updateFailedLoginAttempt(credentials.accountId));
 				throw HttpCodes._4XX.UNAUTHORIZED('Wrong username or password.');
 			}
 		}

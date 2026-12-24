@@ -6,6 +6,7 @@
 
 import {ModuleBE_FirebaseScheduler} from '@nu-art/firebase-backend';
 import {ModuleBE_BackupDocDB} from './ModuleBE_BackupDocDB.js';
+import {asSystem} from '@nu-art/document-access-backend';
 
 class ModuleBE_BackupScheduler_Class
 	extends ModuleBE_FirebaseScheduler {
@@ -18,7 +19,7 @@ class ModuleBE_BackupScheduler_Class
 
 	onScheduledEvent = async (): Promise<void> => {
 		this.logInfoBold(`Running function ${this.getName()}`);
-		await ModuleBE_BackupDocDB.initiateBackup(true);
+		await asSystem(() => ModuleBE_BackupDocDB.initiateBackup(true));
 	};
 }
 

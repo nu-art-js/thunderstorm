@@ -15,6 +15,7 @@ import {ModuleBE_LocaleDB} from './_entity/locale/ModuleBE_LocaleDB.js';
 import {ModuleBE_I18nOverlayDB} from './_entity/overlay/ModuleBE_I18nOverlayDB.js';
 import {ModuleBE_I18nDefaults} from './ModuleBE_I18nDefaults.js';
 import {wireI18nDocumentAccess} from './i18n-access-wiring.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 export const DefaultLocaleCode = 'en_US';
 
@@ -53,7 +54,7 @@ export class ModuleBE_I18n_Class
 	}
 
 	protected async queryEnabledLocaleCodes(): Promise<string[]> {
-		return (await ModuleBE_LocaleDB.query.custom({where: {enabled: true}})).map(locale => locale.code);
+		return (await asCallerOrSystem(() => ModuleBE_LocaleDB.query.custom({where: {enabled: true}}))).map(locale => locale.code);
 	}
 
 	protected async loadDefaults(localeCode: string): Promise<I18N_LocaleCatalog> {
@@ -65,11 +66,11 @@ export class ModuleBE_I18n_Class
 		if (!isI18nLocaleCode(localeCode))
 			return {};
 
-		const locale = (await ModuleBE_LocaleDB.query.custom({where: {code: localeCode}}))[0];
+		const locale = (await asCallerOrSystem(() => ModuleBE_LocaleDB.query.custom({where: {code: localeCode}})))[0];
 		if (!locale)
 			return {};
 
-		const rows = await ModuleBE_I18nOverlayDB.query.custom({where: {localeId: locale._id}});
+		const rows = await asCallerOrSystem(() => ModuleBE_I18nOverlayDB.query.custom({where: {localeId: locale._id}}));
 		const overrides: Record<string, string> = {};
 		for (const row of rows) {
 			const text = overlayPlainText(row.forms);
@@ -85,11 +86,11 @@ export class ModuleBE_I18n_Class
 		if (!isI18nLocaleCode(localeCode))
 			return undefined;
 
-		const locale = (await ModuleBE_LocaleDB.query.custom({where: {code: localeCode}}))[0];
+		const locale = (await asCallerOrSystem(() => ModuleBE_LocaleDB.query.custom({where: {code: localeCode}})))[0];
 		if (!locale)
 			return undefined;
 
-		const overlays = await ModuleBE_I18nOverlayDB.query.custom({where: {key: asI18nKey(id), localeId: locale._id}});
+		const overlays = await asCallerOrSystem(() => ModuleBE_I18nOverlayDB.query.custom({where: {key: asI18nKey(id), localeId: locale._id}}));
 		return overlays[0]?.forms;
 	}
 }
