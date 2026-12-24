@@ -45,12 +45,6 @@ function resolveAccessIds(scopedDict: ScopedAccessIds, scopeKeys?: string[]): Un
 }
 
 function assertCallerAccess(access: Partial<DocumentAccessInner>, callerIds: UniqueId[], ...keys: (keyof DocumentAccessInner)[]): void {
-	if (isSealed(access))
-		throw HttpCodes._4XX.FORBIDDEN('Insufficient document access');
-
-	if (!keys.some(key => access[key]?.length))
-		return;
-
 	if (keys.some(key => access[key]?.some(id => callerIds.includes(id))))
 		return;
 
@@ -115,8 +109,13 @@ function createPreWriteInterceptor<Database extends DB_Prototype>(
 		}
 
 		const existingAccess = (original as AccessCarrier).__access;
-		if (!existingAccess)
-			return;
+		if (!existingAccess) {
+			// Written before stamping, or outside it. Nobody is named on it, so only the system may edit it.
+			if (isSystemAccess())
+				return;
+
+			throw HttpCodes._4XX.FORBIDDEN('No write access to this document', `Refused a write of '${dbKey}': the stored document has no stamp`);
+		}
 
 		if (!isSystemAccess())
 			assertCallerAccess(existingAccess, resolveAccessIds(scopedDict, scopeKeysProvider()), 'writers', 'owners');

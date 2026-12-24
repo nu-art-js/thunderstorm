@@ -12,6 +12,8 @@ A read, write or delete without group ids is refused with 403. There is no setti
 | Nobody: start-up, a scheduler, finding a session before sign-in | `asSystem(() => …)` |
 | Code that runs both before and after sign-in | `asCallerOrSystem(() => …)`. A caller keeps their own access |
 
+A stored document that names nobody for an operation is refused for every person. That includes a document without any stamp, for example one written before the app stamped its documents. Only the system reaches it, so give such documents a stamp before people use the app.
+
 `asSystem` sees every document. Use it for the few queries that need it, not for a whole request.
 
 ## Use without the permissions module

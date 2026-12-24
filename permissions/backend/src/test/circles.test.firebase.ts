@@ -426,6 +426,10 @@ describe('Circles', () => {
 			await expectRejected(() => asUser(first, () => ModuleBE_Circles.deleteCircle(circleId)), 'owner');
 			await expectRejected(() => asUser(owner, () => ModuleBE_CircleDB.delete.unique(circleOf(circleId))), 'delete-circle');
 
+			// The groups name nobody who may delete them, so neither a member nor the owner can take them away on their own.
+			for (const person of [first, owner])
+				await expectRejected(() => asUser(person, () => ModuleBE_AccessGroupDB.delete.unique(circleGroupId(circleId))), 'access');
+
 			await asUser(owner, () => ModuleBE_Circles.deleteCircle(circleId));
 			expect(TestListener.leaving.map(event => event.accountId).sort()).to.deep.equal([owner, first, second].sort());
 			expect(TestListener.leaving.every(event => event.circleId === circleId && event.rowExisted)).to.equal(true);
@@ -434,6 +438,21 @@ describe('Circles', () => {
 			expect(await groupOf(circleGroupId(circleId))).to.not.exist;
 			expect(await groupOf(circleOwnerGroupId(circleId))).to.not.exist;
 			expect((await readCircle(owner, keepId))?.label).to.equal('keep');
+		});
+	});
+});
+
+describe('Account deletion', () => {
+	it('removes the personal group and the permissions row', async () => {
+		await stormTester(StormTest_Circles, async () => {
+			await setup();
+			const accountId = await newAccount('leaver');
+			const permissionsId = stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(accountId);
+			expect(await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(permissionsId)).to.exist;
+
+			await ModuleBE_Permissions.__onAccountDeleted({_id: accountId} as DatabaseDef_Account['dbType']);
+			expect(await groupOf(personalGroupIdOf(accountId))).to.not.exist;
+			expect(await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(permissionsId)).to.not.exist;
 		});
 	});
 });

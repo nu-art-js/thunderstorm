@@ -2,6 +2,7 @@ import {currentTimeMillis, Day, filterDuplicates, filterInstances, generateHex, 
 import {HttpCodes} from '@nu-art/api-types';
 import {retryOnConflict} from '@nu-art/db-api-backend';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
+import {asSystem} from '@nu-art/document-access-backend';
 import {ApiHandler} from '@nu-art/http-server';
 import {AccountType_User, type DatabaseDef_Account} from '@nu-art/user-account-shared';
 import {MemKey_AccountId, ModuleBE_AccountDB, ModuleBE_JWT, SessionKey_Account_BE} from '@nu-art/user-account-backend';
@@ -328,8 +329,11 @@ export class ModuleBE_Circles_Class
 			if (withMembers.length)
 				await ModuleBE_AccessGroupDB.set.all(withMembers.map(group => ({...group, members: []})));
 
-			for (const group of groups)
-				await ModuleBE_AccessGroupDB.delete.unique(group._id);
+			// These groups name nobody who may delete them, so nobody can take a circle's groups away on their own.
+			await asSystem(async () => {
+				for (const group of groups)
+					await ModuleBE_AccessGroupDB.delete.unique(group._id);
+			});
 		});
 	}
 

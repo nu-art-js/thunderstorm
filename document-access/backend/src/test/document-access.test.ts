@@ -104,6 +104,19 @@ describe('document access without the permissions module', () => {
 			await refused(() => preWrite({title: 'edit'}, {title: 'old', __access: stamp}));
 			await refused(() => preDelete([{__access: stamp}]));
 		}));
+
+		it('can\'t edit or delete a document without a stamp', () => as(groupsOf('owners'), async () => {
+			const {preWrite, preDelete} = wire(rule);
+			await refused(() => preWrite({title: 'edit'}, {title: 'old'}));
+			await refused(() => preDelete([{title: 'old'}]));
+		}));
+
+		it('can\'t edit or delete a document that names nobody for it', () => as(groupsOf('readers'), async () => {
+			const {preWrite, preDelete} = wire(rule);
+			const readOnly = {readers: stamp.readers, writers: [], deleters: [], owners: []};
+			await refused(() => preWrite({title: 'edit'}, {title: 'old', __access: readOnly}));
+			await refused(() => preDelete([{__access: readOnly}]));
+		}));
 	});
 
 	describe('the system', () => {
@@ -115,6 +128,12 @@ describe('document access without the permissions module', () => {
 			await preWrite(item, {title: 'old', __access: stamp});
 			expect(item.__access).to.deep.equal(stamp);
 			await preDelete([{__access: stamp}, {}]);
+		}));
+
+		it('edits a document without a stamp, which stays without one', () => asSystem(async () => {
+			const item: Item = {title: 'edit'};
+			await wire(rule).preWrite(item, {title: 'old'});
+			expect(item).to.deep.equal({title: 'edit'});
 		}));
 
 		it('gives a new document the rule\'s stamp', () => asSystem(async () => {

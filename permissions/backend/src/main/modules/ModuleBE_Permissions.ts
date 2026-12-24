@@ -40,7 +40,7 @@ import {
 } from '@nu-art/firebase-backend';
 import {MemKey_CallerAccessBound, MemKey_ServiceAccountId, MemKey_SessionExtraReaders, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
 import {ModuleBE_PermissionsAssert} from './ModuleBE_PermissionsAssert.js';
-import {type AccessContextResolver, ModuleBE_DocumentAccess, withDocumentAccessBypass} from '@nu-art/document-access-backend';
+import {type AccessContextResolver, asSystem, ModuleBE_DocumentAccess, withDocumentAccessBypass} from '@nu-art/document-access-backend';
 import {registerPermissionsAccessHooks} from '../document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
@@ -485,11 +485,17 @@ class ModuleBE_Permissions_Class
 			const released = parents
 				.filter(group => group._id !== personalGroupId)
 				.map(group => ({...group, members: group.members.filter(memberId => memberId !== personalGroupId)}));
-			await Promise.all([
-				personalGroup ? ModuleBE_AccessGroupDB.delete.unique(personalGroupId) : undefined,
-				userPerm ? ModuleBE_UserPermissionsDB.delete.unique(userPermId) : undefined,
-				released.length > 0 ? ModuleBE_AccessGroupDB.set.all(released) : undefined,
-			]);
+			// One after another: leaving the groups writes the permissions row again, so that row goes last.
+			if (released.length > 0)
+				await ModuleBE_AccessGroupDB.set.all(released);
+
+			// Neither row names anyone who may delete it.
+			await asSystem(async () => {
+				if (personalGroup)
+					await ModuleBE_AccessGroupDB.delete.unique(personalGroupId);
+				if (userPerm)
+					await ModuleBE_UserPermissionsDB.delete.unique(userPermId);
+			});
 		});
 	}
 
