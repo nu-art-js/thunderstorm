@@ -4,6 +4,7 @@ import {tsValidateResult, tsValidateShortUrl} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {HttpsFunction} from 'firebase-functions/v2/https';
 import {ModuleBE_ShortUrlDB} from '../_entity/short-url/ModuleBE_ShortUrlDB.js';
+import {asSystem} from '@nu-art/document-access-backend';
 
 class Module_ShortUrlResolver_Class
 	extends ModuleBE_ExpressFunction_Class {
@@ -26,7 +27,8 @@ class Module_ShortUrlResolver_Class
 			if (validationResult)
 				return this.handleError(res, `invalid Url ${validationResult}`);
 
-			const dbShortUrl = (await ModuleBE_ShortUrlDB.query.where({_shortUrl: path}))[0];
+			// Anyone who has the link may follow it.
+			const dbShortUrl = (await asSystem(() => ModuleBE_ShortUrlDB.query.where({_shortUrl: path})))[0];
 
 			if (!dbShortUrl)
 				return this.handleError(res, `short url with path ${path} not found`);

@@ -20,6 +20,7 @@ import {MemKey_AccountId, MemKey_DB_Session, ModuleBE_SessionDB} from '@nu-art/u
 import {MemKey_OAuthClientId} from './ModuleBE_OAuthClientSessionData.js';
 import {HttpCodes} from '@nu-art/api-types';
 import {trackBackground} from '@nu-art/db-api-backend';
+import {asSystem} from '@nu-art/document-access-backend';
 
 type Config = {
 	issuer: string;
@@ -160,12 +161,12 @@ export class ModuleBE_OAuthServer_Class
 			const privateJwk = await jose.exportJWK(keyPair.privateKey);
 			const publicJwk = await jose.exportJWK(keyPair.publicKey);
 
-			await ModuleBE_OAuthSigningKeyDB.create.item({
+			await asSystem(() => ModuleBE_OAuthSigningKeyDB.create.item({
 				kid: this.kid,
 				alg,
 				privateJwk: JSON.stringify(privateJwk),
 				publicJwk: JSON.stringify(publicJwk),
-			});
+			}));
 
 			this.jwk = await jose.exportJWK(this.publicKey);
 			this.jwk.kid = this.kid;
@@ -176,6 +177,10 @@ export class ModuleBE_OAuthServer_Class
 	}
 
 	async registerClient(client: DB_OAuthClient): Promise<void> {
+		await asSystem(() => this.saveClient(client));
+	}
+
+	private async saveClient(client: DB_OAuthClient): Promise<void> {
 		const existing = (await ModuleBE_OAuthClientDB.query.custom({where: {clientId: client.clientId}, limit: 1}))[0];
 		if (existing)
 			await ModuleBE_OAuthClientDB.set.item({...existing, ...client});
@@ -249,9 +254,10 @@ export class ModuleBE_OAuthServer_Class
 			return;
 		}
 
-		const client = (await ModuleBE_OAuthClientDB.query.custom({where: {clientId}, limit: 1}))[0];
+		// Clients, grants and tokens belong to no person. Every handler reaches them as the system.
+		const client = (await asSystem(() => ModuleBE_OAuthClientDB.query.custom({where: {clientId}, limit: 1})))[0];
 		if (!client || !client.enabled) {
-			const registeredClients = await ModuleBE_OAuthClientDB.query.custom({where: {}});
+			const registeredClients = await asSystem(() => ModuleBE_OAuthClientDB.query.custom({where: {}}));
 			this.logWarning(`  REJECTED: invalid_client — clientId '${clientId}' not found (registered: [${registeredClients.map(c => c.clientId).join(', ')}])`);
 			res.status(400).json({error: 'invalid_client', error_description: 'Unknown or disabled client'});
 			return;
@@ -280,7 +286,7 @@ export class ModuleBE_OAuthServer_Class
 		const needsConsent = !!binder;
 		this.logInfo(`  binder=${binder?.constructor.name ?? 'none'} needsConsent=${needsConsent} tokenKind=${needsConsent ? OAuthTokenKind_SessionJwt : OAuthTokenKind_OAuthJwt}`);
 
-		const grant = await ModuleBE_OAuthGrantDB.create.item({
+		const grant = await asSystem(() => ModuleBE_OAuthGrantDB.create.item({
 			clientId,
 			userId: needsConsent ? OAuthGrantUserId_PendingConsent : 'pending-auth',
 			scopes: requestedScopes,
@@ -293,7 +299,7 @@ export class ModuleBE_OAuthServer_Class
 			resource,
 			oauthState: state,
 			tokenKind: needsConsent ? OAuthTokenKind_SessionJwt : OAuthTokenKind_OAuthJwt,
-		});
+		}));
 
 		if (binder) {
 			const consentUrl = binder.resolveConsentRedirect(grant._id, resource);
@@ -360,12 +366,12 @@ export class ModuleBE_OAuthServer_Class
 		this.logInfo(`  session minted: sessionId=${sessionId}`);
 		const mintedSession = await ModuleBE_SessionDB._session.query.byId(sessionId);
 
-		await ModuleBE_OAuthGrantDB.set.item({
+		await asSystem(() => ModuleBE_OAuthGrantDB.set.item({
 			...grant,
 			userId: mintedSession.accountId,
 			sessionId,
 			used: false,
-		});
+		}));
 		this.logInfo(`  grant updated: userId=${mintedSession.accountId} redirectUri=${grant.redirectUri}`);
 
 		return {
@@ -391,9 +397,9 @@ export class ModuleBE_OAuthServer_Class
 		this.logInfo(`  refresh_token: ${refresh_token ? 'present' : 'undefined'}`);
 
 		if (grant_type === 'authorization_code') {
-			await this.handleAuthorizationCodeGrant(res, code!, redirect_uri!, code_verifier!, client_id!);
+			await asSystem(() => this.handleAuthorizationCodeGrant(res, code!, redirect_uri!, code_verifier!, client_id!));
 		} else if (grant_type === 'refresh_token') {
-			await this.handleRefreshTokenGrant(res, refresh_token!, client_id!);
+			await asSystem(() => this.handleRefreshTokenGrant(res, refresh_token!, client_id!));
 		} else {
 			this.logWarning(`  REJECTED: unsupported_grant_type '${grant_type}'`);
 			res.status(400).json({error: 'unsupported_grant_type'});
@@ -425,7 +431,7 @@ export class ModuleBE_OAuthServer_Class
 		const responseTypes = body.response_types ?? ['code'];
 		const allowedScopes = body.scope?.split(' ').filter(Boolean) ?? [];
 
-		const client = await ModuleBE_OAuthClientDB.create.item({
+		const client = await asSystem(() => ModuleBE_OAuthClientDB.create.item({
 			clientId,
 			clientSecret: clientSecret ?? '',
 			name: body.client_name ?? `dynamic-client-${clientId.substring(0, 8)}`,
@@ -433,7 +439,7 @@ export class ModuleBE_OAuthServer_Class
 			allowedScopes,
 			clientType: authMethod === 'none' ? 'public' : 'confidential',
 			enabled: true,
-		});
+		}));
 
 		this.logInfo(`  REGISTERED: clientId=${clientId}, name=${client.name}, type=${client.clientType}`);
 
@@ -472,13 +478,16 @@ export class ModuleBE_OAuthServer_Class
 		}
 
 		const tokenHash = createHash('sha256').update(body.token).digest('hex');
-		const tokenRecord = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1}))[0];
-		if (tokenRecord) {
+		await asSystem(async () => {
+			const tokenRecord = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1}))[0];
+			if (!tokenRecord)
+				return;
+
 			const revoked = {...tokenRecord, revoked: true};
 			await ModuleBE_OAuthTokenDB.set.item(revoked);
 			await this.sessionRefreshRejected?.(revoked);
 			this.logInfo(`Token revoked for client ${tokenRecord.clientId}`);
-		}
+		});
 
 		res.status(200).send();
 	}
@@ -776,7 +785,7 @@ export class ModuleBE_OAuthServer_Class
 				});
 
 				const tokenHash = createHash('sha256').update(token).digest('hex');
-				const tokenRecord = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1}))[0];
+				const tokenRecord = (await asSystem(() => ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1})))[0];
 				if (tokenRecord?.revoked)
 					throw HttpCodes._4XX.UNAUTHORIZED('Token has been revoked');
 

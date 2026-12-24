@@ -26,6 +26,7 @@ import type {
 	VerifiedAuthenticationResponse,
 } from '@simplewebauthn/server';
 import {ModuleBE_PasskeyCredentialDB} from '../_entity/passkey-credential/ModuleBE_PasskeyCredentialDB.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 type AllowedDomain = {
 	rpId: string;
@@ -130,13 +131,13 @@ export class ModuleBE_PasskeyAuth_Class
 			throw HttpCodes._4XX.FORBIDDEN('Passkey authentication is disabled');
 
 		const accountId = MemKey_AccountId.get();
-		const account = await ModuleBE_AccountDB.query.unique(accountId);
+		const account = await asCallerOrSystem(() => ModuleBE_AccountDB.query.unique(accountId));
 		if (!account)
 			throw HttpCodes._4XX.UNAUTHORIZED('No authenticated account');
 
-		const existingCredentials = await ModuleBE_PasskeyCredentialDB.query.custom({
+		const existingCredentials = await asCallerOrSystem(() => ModuleBE_PasskeyCredentialDB.query.custom({
 			where: {accountId},
-		});
+		}));
 
 		const domain = this.resolveDomainForRequest();
 
@@ -202,7 +203,7 @@ export class ModuleBE_PasskeyAuth_Class
 
 		const {credential, credentialBackedUp} = verification.registrationInfo;
 
-		const dbCredential = await ModuleBE_PasskeyCredentialDB.create.item({
+		const dbCredential = await asCallerOrSystem(() => ModuleBE_PasskeyCredentialDB.create.item({
 			accountId,
 			credentialId: credential.id,
 			publicKey: Buffer.from(credential.publicKey).toString('base64url'),
@@ -210,7 +211,7 @@ export class ModuleBE_PasskeyAuth_Class
 			transports: (body.attestationResponse.response.transports ?? []) as AuthenticatorTransportType[],
 			label: body.label,
 			backedUp: credentialBackedUp,
-		});
+		}));
 
 		return {
 			credential: {
@@ -271,10 +272,10 @@ export class ModuleBE_PasskeyAuth_Class
 		const credentialId = body.assertionResponse.id;
 		this.logInfo(`loginVerify: looking up credentialId="${credentialId}"`);
 
-		const credentials = await ModuleBE_PasskeyCredentialDB.query.custom({
+		const credentials = await asCallerOrSystem(() => ModuleBE_PasskeyCredentialDB.query.custom({
 			where: {credentialId},
 			limit: 1,
-		});
+		}));
 
 		if (credentials.length === 0) {
 			this.logWarning(`loginVerify: credential NOT found in DB for id="${credentialId}"`);
@@ -314,11 +315,11 @@ export class ModuleBE_PasskeyAuth_Class
 		this.pendingChallenges.delete(body.challengeId);
 		this.logInfo(`loginVerify: verified OK, creating session for account=${credential.accountId}`);
 
-		await ModuleBE_PasskeyCredentialDB.set.item({
+		await asCallerOrSystem(() => ModuleBE_PasskeyCredentialDB.set.item({
 			...credential,
 			counter: verification.authenticationInfo.newCounter,
 			lastUsedAt: Date.now(),
-		} as DB_PasskeyCredential);
+		} as DB_PasskeyCredential));
 
 		return credential.accountId;
 	}
@@ -341,10 +342,10 @@ export class ModuleBE_PasskeyAuth_Class
 	async deleteCredential(body: API_Passkey['deleteCredential']['Body']): Promise<API_Passkey['deleteCredential']['Response']> {
 		const accountId = MemKey_AccountId.get();
 
-		const credentials = await ModuleBE_PasskeyCredentialDB.query.custom({
+		const credentials = await asCallerOrSystem(() => ModuleBE_PasskeyCredentialDB.query.custom({
 			where: {credentialId: body.credentialId},
 			limit: 1,
-		});
+		}));
 
 		if (credentials.length === 0)
 			throw HttpCodes._4XX.NOT_FOUND('Credential not found');
@@ -353,11 +354,11 @@ export class ModuleBE_PasskeyAuth_Class
 		if (credential.accountId !== accountId)
 			throw HttpCodes._4XX.FORBIDDEN('Credential does not belong to this account');
 
-		const owned = await ModuleBE_PasskeyCredentialDB.query.custom({where: {accountId}});
+		const owned = await asCallerOrSystem(() => ModuleBE_PasskeyCredentialDB.query.custom({where: {accountId}}));
 		if (owned.length <= 1 && this.lastCredentialGuard)
 			await this.lastCredentialGuard(accountId);
 
-		await ModuleBE_PasskeyCredentialDB.delete.item(credential);
+		await asCallerOrSystem(() => ModuleBE_PasskeyCredentialDB.delete.item(credential));
 	}
 }
 

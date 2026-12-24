@@ -23,6 +23,7 @@
     "**/*"
   ],
   "dependencies": {
+    "@nu-art/document-access-backend": "?",
     "@nu-art/file-upload-shared": "?",
     "@nu-art/firebase-backend": "?",
     "@nu-art/api-types": "?",

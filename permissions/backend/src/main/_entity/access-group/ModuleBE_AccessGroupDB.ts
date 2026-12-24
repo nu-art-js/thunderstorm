@@ -11,10 +11,9 @@ import type {DatabaseDef_AccessGroup, DatabaseDef_PermissionScope, DB_AccessGrou
 import {DBDef_AccessGroup} from '@nu-art/permissions-shared';
 import {CollectionActionType} from '@nu-art/firebase-backend';
 import {applyCapabilityEnsure, capabilityEnsureIsDirty, type CapabilityEnsureDesired} from './capability-ensure.js';
-import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
 import {ModuleBE_PermissionScopeDB} from '../permission-scope/ModuleBE_PermissionScopeDB.js';
 import {MemKey_ServiceAccountId, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../../consts.js';
-import {MemKey_DocumentAccessBypass} from '../../document-access-enforcement.js';
+import {isSystemAccess, MemKey_DocumentAccessBypass} from '@nu-art/document-access-backend';
 import {assertAccessGroupWriteAllowed, ensureNativeMintCreatorMember} from '../../access-group-update-gate.js';
 import {accessGroupAssignerIds, accessGroupCreateAccess, creatorPersonalGroupId} from '../../access-group-stamp.js';
 
@@ -168,21 +167,19 @@ export class ModuleBE_AccessGroupDB_Class
 	/**
 	 * A caller's write to key, type or scopeEntries. A new group with scope entries is checked like an update from none.
 	 * Native mint also puts the creating person in members, so someone holds the new scope.
-	 * The system context, an authorized purge, and a write with no caller context skip it.
+	 * The system context and an authorized purge skip it. A write with no caller context never gets here: the document access check refuses it.
 	 */
 	private async assertCallerMayWriteGroup(instance: DB_AccessGroup, original: DatabaseDef_AccessGroup['dbType'] | undefined): Promise<void> {
 		if (!original && !instance.scopeEntries?.length)
 			return;
 
-		if (!MemStorage.getStore() || MemKey_DocumentAccessBypass.get(false))
+		if (isSystemAccess() || MemKey_DocumentAccessBypass.get(false))
 			return;
 
 		if (MemKey_ServiceAccountId.peak() === ServiceAccountId_BootstrapLocal)
 			return;
 
-		const scopedAccessIds = MemKey_UserAccessIds.peak();
-		if (!scopedAccessIds)
-			return;
+		const scopedAccessIds = MemKey_UserAccessIds.get();
 
 		const loadScopes = (scopeIds: UniqueId[]) => Promise.all(scopeIds.map(id =>
 			// Consented unmanipulated read: a scope row is read by id only to learn its key and value. The caller's filter may hide it.

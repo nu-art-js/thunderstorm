@@ -13,6 +13,7 @@ import {MemKey_HttpRawResponse, MemKey_HttpResponse} from '@nu-art/http-server';
 import type {OAuthClientRegistrationResponse, OAuthServerMetadata} from '@nu-art/oauth-shared';
 import {ModuleBE_OAuthClientDB} from '../main/modules/ModuleBE_OAuthClientDB.js';
 import {ModuleBE_OAuthServer} from '../main/modules/ModuleBE_OAuthServer.js';
+import {asSystem, ModuleBE_DocumentAccess} from '@nu-art/document-access-backend';
 
 const TEST_MONGO_DB = 'oauth-dcr-scopes-test';
 
@@ -41,7 +42,8 @@ const mongoConfig = {
 	},
 };
 
-const stormModules = [ModuleBE_OAuthClientDB, ModuleBE_OAuthServer];
+// ModuleBE_DocumentAccess connects the strict stamp check, so nothing here may rely on a missing context.
+const stormModules = [ModuleBE_OAuthClientDB, ModuleBE_OAuthServer, ModuleBE_DocumentAccess];
 
 const clearClients = async () => {
 	await ModuleBE_OAuthClientDB.collection.delete.yes.iam.sure.iwant.todelete.the.collection.delete();
@@ -102,7 +104,7 @@ const registerClient = async (body: {
 };
 
 const plantPoisonedClient = async () => {
-	await ModuleBE_OAuthClientDB.create.item({
+	await asSystem(() => ModuleBE_OAuthClientDB.create.item({
 		clientId: randomUUID(),
 		clientSecret: '',
 		name: 'poison',
@@ -110,7 +112,7 @@ const plantPoisonedClient = async () => {
 		allowedScopes: ['admin', 'whatever'],
 		clientType: 'public',
 		enabled: true,
-	});
+	}));
 };
 
 describe('OAuth DCR scopes', () => {
@@ -123,10 +125,10 @@ describe('OAuth DCR scopes', () => {
 			});
 			expect(registered.statusCode).to.equal(201);
 			expect(registered.body?.scope).to.equal('');
-			const row = (await ModuleBE_OAuthClientDB.query.custom({
+			const row = (await asSystem(() => ModuleBE_OAuthClientDB.query.custom({
 				where: {clientId: registered.body?.client_id},
 				limit: 1,
-			}))[0];
+			})))[0];
 			expect(row?.allowedScopes).to.deep.equal([]);
 
 			const metadata = await ModuleBE_OAuthServer.handleServerMetadata({});
@@ -143,10 +145,10 @@ describe('OAuth DCR scopes', () => {
 			});
 			expect(registered.statusCode).to.equal(201);
 			expect(registered.body?.scope).to.equal('admin mcp');
-			const row = (await ModuleBE_OAuthClientDB.query.custom({
+			const row = (await asSystem(() => ModuleBE_OAuthClientDB.query.custom({
 				where: {clientId: registered.body?.client_id},
 				limit: 1,
-			}))[0];
+			})))[0];
 			expect(row?.allowedScopes).to.deep.equal(['admin', 'mcp']);
 		});
 	});

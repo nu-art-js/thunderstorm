@@ -24,6 +24,7 @@
     "**/*"
   ],
   "dependencies": {
+    "@nu-art/document-access-backend": "?",
     "@nu-art/ts-common": "?",
     "@nu-art/api-types": "?",
     "@nu-art/db-api-backend": "?",

@@ -14,6 +14,7 @@ import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
 import {MemKey_HttpRawResponse, MemKey_HttpResponse} from '@nu-art/http-server';
 import {OAuthTokenKind_SessionJwt} from '@nu-art/oauth-shared';
 import {ModuleBE_AccountDB, ModuleBE_SessionDB} from '@nu-art/user-account-backend';
+import {asSystem, ModuleBE_DocumentAccess} from '@nu-art/document-access-backend';
 import {ModuleBE_OAuthServer} from '../main/modules/ModuleBE_OAuthServer.js';
 import {ModuleBE_OAuthSigningKeyDB} from '../main/modules/ModuleBE_OAuthSigningKeyDB.js';
 import {ModuleBE_OAuthTokenDB} from '../main/modules/ModuleBE_OAuthTokenDB.js';
@@ -33,6 +34,8 @@ const Storm_RefreshExpiry: StormTestInput = {
 		ModuleBE_OAuthSigningKeyDB,
 		ModuleBE_OAuthTokenDB,
 		ModuleBE_OAuthServer,
+		// Connects the strict stamp check, so nothing here may rely on a missing context.
+		ModuleBE_DocumentAccess,
 	],
 	config: {
 		ModuleBE_Firebase: {
@@ -67,7 +70,7 @@ describe('OAuth refresh token rotation', () => {
 			const expiresAt = Date.now() + 10 * Day;
 			const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
 
-			await ModuleBE_OAuthTokenDB.create.item({
+			await asSystem(() => ModuleBE_OAuthTokenDB.create.item({
 				tokenHash,
 				clientId,
 				userId: randomUUID(),
@@ -76,7 +79,7 @@ describe('OAuth refresh token rotation', () => {
 				issuedAt: Date.now(),
 				revoked: false,
 				tokenType: 'refresh',
-			});
+			}));
 
 			let body: {refresh_token?: string; error?: string} | undefined;
 			const res = {
@@ -100,10 +103,10 @@ describe('OAuth refresh token rotation', () => {
 
 			expect(body?.error, 'refresh grant').to.equal(undefined);
 			const nextHash = createHash('sha256').update(body?.refresh_token ?? '').digest('hex');
-			const next = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash: nextHash}, limit: 1}))[0];
+			const next = (await asSystem(() => ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash: nextHash}, limit: 1})))[0];
 			expect(next?.expiresAt, 'replacement expiry').to.equal(expiresAt);
 
-			const previous = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1}))[0];
+			const previous = (await asSystem(() => ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1})))[0];
 			expect(previous?.revoked, 'spent token').to.equal(true);
 		});
 	});
@@ -118,6 +121,8 @@ const Storm_JobLoginRefresh: StormTestInput = {
 		ModuleBE_OAuthSigningKeyDB,
 		ModuleBE_OAuthTokenDB,
 		ModuleBE_OAuthServer,
+		// Connects the strict stamp check, so nothing here may rely on a missing context.
+		ModuleBE_DocumentAccess,
 	],
 	config: {
 		...Storm_RefreshExpiry.config,
@@ -164,7 +169,7 @@ describe('OAuth job-account login refresh', () => {
 			const clientId = randomUUID();
 			const expiresAt = Date.now() + 10 * Day;
 			const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
-			await ModuleBE_OAuthTokenDB.create.item({
+			await asSystem(() => ModuleBE_OAuthTokenDB.create.item({
 				tokenHash,
 				clientId,
 				userId: account._id,
@@ -175,7 +180,7 @@ describe('OAuth job-account login refresh', () => {
 				tokenType: 'refresh',
 				sessionId: created._id,
 				tokenKind: OAuthTokenKind_SessionJwt,
-			});
+			}));
 
 			let body: {refresh_token?: string; access_token?: string; error?: string} | undefined;
 			const res = {
@@ -202,11 +207,11 @@ describe('OAuth job-account login refresh', () => {
 			expect(claims.account.type, 'job account').to.equal('service');
 
 			const nextHash = createHash('sha256').update(body?.refresh_token ?? '').digest('hex');
-			const next = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash: nextHash}, limit: 1}))[0];
+			const next = (await asSystem(() => ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash: nextHash}, limit: 1})))[0];
 			expect(next?.expiresAt, 'replacement expiry').to.equal(expiresAt);
 			expect(next?.tokenKind, 'replacement kind').to.equal(OAuthTokenKind_SessionJwt);
 
-			const previous = (await ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1}))[0];
+			const previous = (await asSystem(() => ModuleBE_OAuthTokenDB.query.custom({where: {tokenHash}, limit: 1})))[0];
 			expect(previous?.revoked, 'spent token').to.equal(true);
 		});
 	});

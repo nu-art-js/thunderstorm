@@ -29,6 +29,7 @@ import {
 import {Header_AuthorizationDeprecated403, MemKey_AccountEmail, MemKey_AccountId, MemKey_AccountType, SessionKey_Account_BE} from '../session/consts.js';
 import {BaseSessionClaims, CollectSessionData, ModuleBE_SessionDB} from '../session/ModuleBE_SessionDB.js';
 import {graph_OnAccountDeleted, graph_OnAccountPreDelete} from '../../dispatchers/account-deletion.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 export interface OnNewUserRegistered {
 	__onNewUserRegistered(account: DB_Account): void;
@@ -107,7 +108,7 @@ export class ModuleBE_AccountDB_Class
 	}
 
 	async __collectSessionData(data: BaseSessionClaims) {
-		const account = await this.query.uniqueAssert(data.accountId);
+		const account = await asCallerOrSystem(() => this.query.uniqueAssert(data.accountId));
 		return {
 			key: 'account' as const,
 			value: account,
@@ -130,14 +131,16 @@ export class ModuleBE_AccountDB_Class
 			objectWithEmail.email = objectWithEmail.email.toLowerCase();
 		},
 		create: async (accountToCreate: { email: string, type: string }) => {
-			let dbAccount = (await this.query.custom({
-				where: {email: accountToCreate.email},
-				limit: 1
-			}))[0];
-			if (dbAccount)
-				throw HttpCodes._4XX.UNPROCESSABLE_ENTITY(`User with email "${accountToCreate.email}" already exists`);
+			return asCallerOrSystem(async () => {
+				let dbAccount = (await this.query.custom({
+					where: {email: accountToCreate.email},
+					limit: 1
+				}))[0];
+				if (dbAccount)
+					throw HttpCodes._4XX.UNPROCESSABLE_ENTITY(`User with email "${accountToCreate.email}" already exists`);
 
-			return this.create.item(accountToCreate);
+				return this.create.item(accountToCreate);
+			});
 		},
 		setAccountMemKeys: async (account: DB_Account) => {
 			MemKey_AccountId.set(account._id);
@@ -145,19 +148,19 @@ export class ModuleBE_AccountDB_Class
 		},
 		onAccountCreated: async (account: DB_Account) => {
 			this.logDebug(`onAccountCreated: dispatching for _id='${account._id}' email='${account.email}'`);
-			await dispatch_onAccountRegistered.dispatchModuleAsync(account);
+			await asCallerOrSystem(() => dispatch_onAccountRegistered.dispatchModuleAsync(account));
 			this.logDebug(`onAccountCreated: dispatch complete`);
 		},
 		onAccountLogin: async (account: DB_Account) => {
 			this.logDebug(`onAccountLogin: dispatching for _id='${account._id}' email='${account.email}'`);
-			await this.runTransaction(async () => {
+			await asCallerOrSystem(() => this.runTransaction(async () => {
 				await dispatch_onAccountLogin.dispatchModuleAsyncSerial(account);
-			});
+			}));
 			this.logDebug(`onAccountLogin: dispatch complete`);
 		},
 		queryAccountByEmail: async (credentials: AccountEmail): Promise<DB_Account> => {
 			this.logDebug(`queryAccountByEmail: looking up email='${credentials.email}'`);
-			const results = await this.query.custom({where: {email: credentials.email}, limit: 2});
+			const results = await asCallerOrSystem(() => this.query.custom({where: {email: credentials.email}, limit: 2}));
 			this.logDebug(`queryAccountByEmail: found ${results.length} result(s) for email='${credentials.email}'`);
 			if (results.length === 0) {
 				const apiException = HttpCodes._4XX.UNAUTHORIZED(`There is no account for email '${credentials.email}'.`);

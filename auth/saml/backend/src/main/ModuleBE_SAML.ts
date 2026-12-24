@@ -27,6 +27,7 @@ import {stringToUniqueId} from '@nu-art/db-api-shared';
 import {RequirePermission} from '@nu-art/permissions-backend';
 import {ModuleBE_SamlProviderDB} from './_entity/saml-provider/ModuleBE_SamlProviderDB.js';
 import {fetchIdpMetadata} from './metadata-parser.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 type SamlSpConfig = {
 	spConfig: ServiceProviderOptions;
@@ -183,7 +184,7 @@ export class ModuleBE_SAML_Class
 
 
 		const issuer = issuerFromSamlResponse(body.SAMLResponse);
-		const rows = await ModuleBE_SamlProviderDB.query.custom({where: {idpEntityId: issuer}});
+		const rows = await asCallerOrSystem(() => ModuleBE_SamlProviderDB.query.custom({where: {idpEntityId: issuer}}));
 		const enabled = rows.filter(row => row.enabled);
 		const match = enabled[0] ?? rows[0];
 		if (!match)
@@ -193,14 +194,14 @@ export class ModuleBE_SAML_Class
 
 	/** Signature verification still applies. Enabled is enforced by the handoff, so a test can run first. */
 	private async loadProvider(domain: string): Promise<DB_SamlProvider> {
-		const providers = await ModuleBE_SamlProviderDB.query.custom({where: {domain}, limit: 1});
+		const providers = await asCallerOrSystem(() => ModuleBE_SamlProviderDB.query.custom({where: {domain}, limit: 1}));
 		if (providers.length === 0)
 			throw HttpCodes._4XX.UNAUTHORIZED(`No SAML provider configured for domain '${domain}'`);
 		return providers[0];
 	}
 
 	private async resolveProvider(domain: string): Promise<DB_SamlProvider> {
-		const providers = await ModuleBE_SamlProviderDB.query.custom({where: {domain, enabled: true}});
+		const providers = await asCallerOrSystem(() => ModuleBE_SamlProviderDB.query.custom({where: {domain, enabled: true}}));
 		if (providers.length === 0)
 			throw HttpCodes._4XX.UNAUTHORIZED(`No SAML provider configured for domain '${domain}'`);
 

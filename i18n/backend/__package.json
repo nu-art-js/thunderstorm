@@ -4,6 +4,7 @@
 	"description": "i18n — Backend locale catalog, overlay, resolve",
 	"license": "Apache-2.0",
 	"dependencies": {
+    "@nu-art/document-access-backend": "?",
 		"@nu-art/i18n-shared": "?",
 		"@nu-art/api-types": "?",
 		"@nu-art/firebase-backend": "?",

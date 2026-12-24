@@ -40,7 +40,8 @@ import {
 } from '@nu-art/firebase-backend';
 import {MemKey_CallerAccessBound, MemKey_ServiceAccountId, MemKey_SessionExtraReaders, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
 import {ModuleBE_PermissionsAssert} from './ModuleBE_PermissionsAssert.js';
-import {type AccessContextResolver, wireDocumentAccess, withDocumentAccessBypass} from '../document-access-enforcement.js';
+import {type AccessContextResolver, asSystem, ModuleBE_DocumentAccess, withDocumentAccessBypass} from '@nu-art/document-access-backend';
+import {registerPermissionsAccessHooks} from '../document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
 import {DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
@@ -145,8 +146,6 @@ class ModuleBE_Permissions_Class
 	extends Module<Config>
 	implements OnAccessGroupChanged, OnNewUserRegistered, OnUserLogin, OnAccountDeleted {
 
-	private readonly accessResolvers = new Map<string, AccessContextResolver<any>>();
-	private readonly moduleScopeKeys = new Map<string, string[]>();
 	// Per-entry expiry cache (keyed by SA personal group id). Each entry carries
 	// its own `expiresAt` so different SAs can have different TTLs — or no time
 	// expiry at all (immutable SAs use Number.POSITIVE_INFINITY). Invalidated
@@ -208,6 +207,10 @@ class ModuleBE_Permissions_Class
 		if (item._id === GroupId_ReadBucket || item._id === GroupId_BootstrapServiceAccount)
 			return this.permissionsAccessResolver(item);
 
+		// A circle belongs to its owner group. The person who created it holds nothing personally, so nothing stays behind when they stop being an owner.
+		if (item.type === 'circle')
+			return {__access: accessGroupCreateAccess(item._id!)};
+
 		return {__access: accessGroupCreateAccess(item._id!, creatorPersonalGroupId())};
 	};
 
@@ -258,7 +261,8 @@ class ModuleBE_Permissions_Class
 		this.setAccessContextResolver(ModuleBE_UserPermissionsDB, this.permissionsAccessResolver);
 		this.setAccessContextResolver(ModuleBE_AccountDB, this.accountAccessResolver);
 		this.setAccessContextResolver(ModuleBE_SessionDB, this.sessionAccessResolver);
-		this.wireDocumentAccessToAllModules();
+		registerPermissionsAccessHooks();
+		ModuleBE_DocumentAccess.wireAllModules();
 	}
 
 	setAccessContextResolver<Database extends DB_Prototype>(
@@ -266,9 +270,7 @@ class ModuleBE_Permissions_Class
 		resolver: AccessContextResolver<Database>,
 		scopeKeys?: string[]
 	): void {
-		this.accessResolvers.set(dbModule.dbDef.dbKey, resolver);
-		if (scopeKeys)
-			this.moduleScopeKeys.set(dbModule.dbDef.dbKey, scopeKeys);
+		ModuleBE_DocumentAccess.setAccessContextResolver(dbModule, resolver, scopeKeys);
 	}
 
 	// --- Share API ---
@@ -403,17 +405,6 @@ class ModuleBE_Permissions_Class
 		return _keys(update).length > 0 ? update : undefined;
 	}
 
-	private wireDocumentAccessToAllModules() {
-		for (const dbModule of RuntimeBE_ModulesDB()) {
-			const dbKey = dbModule.dbDef.dbKey;
-			wireDocumentAccess(
-				dbModule,
-				() => this.accessResolvers.get(dbKey),
-				() => this.moduleScopeKeys.get(dbKey)
-			);
-		}
-	}
-
 	// --- Project setup ---
 
 	async ensureDefinedGroups() {
@@ -494,11 +485,17 @@ class ModuleBE_Permissions_Class
 			const released = parents
 				.filter(group => group._id !== personalGroupId)
 				.map(group => ({...group, members: group.members.filter(memberId => memberId !== personalGroupId)}));
-			await Promise.all([
-				personalGroup ? ModuleBE_AccessGroupDB.delete.unique(personalGroupId) : undefined,
-				userPerm ? ModuleBE_UserPermissionsDB.delete.unique(userPermId) : undefined,
-				released.length > 0 ? ModuleBE_AccessGroupDB.set.all(released) : undefined,
-			]);
+			// One after another: leaving the groups writes the permissions row again, so that row goes last.
+			if (released.length > 0)
+				await ModuleBE_AccessGroupDB.set.all(released);
+
+			// Neither row names anyone who may delete it.
+			await asSystem(async () => {
+				if (personalGroup)
+					await ModuleBE_AccessGroupDB.delete.unique(personalGroupId);
+				if (userPerm)
+					await ModuleBE_UserPermissionsDB.delete.unique(userPermId);
+			});
 		});
 	}
 
@@ -807,7 +804,8 @@ class ModuleBE_Permissions_Class
 	private async scheduleGroupPermissionsRefresh(change: AccessGroupChange): Promise<void> {
 		const wrapper = MemStorage.getStore() ? MemKey_FirestoreTransaction.peak() : undefined;
 		if (!wrapper?.active) {
-			await this.rematerializeForChange(change);
+			// A person may create a group. The recompute is permissions' own bookkeeping, so it runs as the system, like the pre-close one.
+			await this.runAsSystemContext([], () => this.rematerializeForChange(change));
 			return;
 		}
 

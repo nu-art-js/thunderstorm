@@ -9,7 +9,7 @@ import {generateHex} from '@nu-art/ts-common';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
 import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
 import {stormTester} from '@nu-art/storm-testalot';
-import {deriveEntityGroupId} from '@nu-art/permissions-backend';
+import {deriveEntityGroupId, ModuleBE_AccessGroupDB, ModuleBE_Permissions} from '@nu-art/permissions-backend';
 import type {DatabaseDef_AccessGroup, DocumentAccessInner} from '@nu-art/permissions-shared';
 import type {DB_Account} from '@nu-art/user-account-shared';
 import {MessagingAdminGroupId} from '@nu-art/ts-messaging-shared';
@@ -62,7 +62,7 @@ const deleteAllowed: Record<ActorName, boolean> = {
 const createAllowed: Record<ActorName, boolean> = {
 	author: true,
 	reader: false,
-	owner: true,
+	owner: false,
 	deleter: false,
 	poster: true,
 	admin: false,
@@ -118,6 +118,14 @@ describe('message ACL buckets', () => {
 			await grantTopicBucket(topic._id, deleter._id, 'deleters');
 			await grantTopicBucket(topic._id, poster._id, 'readers');
 			await grantTopicBucket(topic._id, poster._id, 'writers');
+			// Project setup does not create this group, so an app that uses it creates it.
+			await ModuleBE_Permissions.runAsSystemContext([], () => ModuleBE_AccessGroupDB.create.item({
+				_id: MessagingAdminGroupId,
+				type: 'custom',
+				key: 'messaging-admin',
+				label: 'Messaging admin',
+				members: [],
+			}));
 			await addAccountToGroup(admin._id, MessagingAdminGroupId);
 
 			const actors: Record<ActorName, DB_Account> = {author, reader, owner, deleter, poster, admin, stranger};
