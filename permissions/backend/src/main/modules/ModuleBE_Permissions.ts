@@ -208,6 +208,10 @@ class ModuleBE_Permissions_Class
 		if (item._id === GroupId_ReadBucket || item._id === GroupId_BootstrapServiceAccount)
 			return this.permissionsAccessResolver(item);
 
+		// A circle belongs to its owner group. The person who created it holds nothing personally, so nothing stays behind when they stop being an owner.
+		if (item.type === 'circle')
+			return {__access: accessGroupCreateAccess(item._id!)};
+
 		return {__access: accessGroupCreateAccess(item._id!, creatorPersonalGroupId())};
 	};
 
@@ -807,7 +811,8 @@ class ModuleBE_Permissions_Class
 	private async scheduleGroupPermissionsRefresh(change: AccessGroupChange): Promise<void> {
 		const wrapper = MemStorage.getStore() ? MemKey_FirestoreTransaction.peak() : undefined;
 		if (!wrapper?.active) {
-			await this.rematerializeForChange(change);
+			// A person may create a group. The recompute is permissions' own bookkeeping, so it runs as the system, like the pre-close one.
+			await this.runAsSystemContext([], () => this.rematerializeForChange(change));
 			return;
 		}
 

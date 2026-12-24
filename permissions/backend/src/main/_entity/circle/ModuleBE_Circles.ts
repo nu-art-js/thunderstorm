@@ -1,5 +1,6 @@
-import {currentTimeMillis, Day, filterDuplicates, generateHex, Module, UniqueId} from '@nu-art/ts-common';
+import {currentTimeMillis, Day, filterDuplicates, filterInstances, generateHex, Module, UniqueId} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
+import {retryOnConflict} from '@nu-art/db-api-backend';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
 import {ApiHandler} from '@nu-art/http-server';
 import {AccountType_User, type DatabaseDef_Account} from '@nu-art/user-account-shared';
@@ -30,6 +31,7 @@ import {ModuleBE_CircleDB} from './ModuleBE_CircleDB.js';
 import {CircleMembershipChange, ModuleBE_CircleMemberDB, OnCircleMembershipChanged} from './ModuleBE_CircleMemberDB.js';
 import {withCircleWrite} from './circle-context.js';
 import {dispatcher_circleJoining} from './circle-events.js';
+import {addCircleOwner, circleOwnerIds, removeCircleOwner} from './circle-owners.js';
 
 type CircleInviteClaims = { circleId: string; inviteId: string };
 type InviteJwtHandler = ReturnType<typeof ModuleBE_JWT.jwtHandler<CircleInviteClaims>>;
@@ -55,7 +57,7 @@ type ResolvedInvite = {
 /**
  * Circles: an invite-only group of accounts.
  * A circles row, an access group with the same id (members = the members' personal groups),
- * an owner group, and one member row per account. Knows nothing about what apps share with a circle.
+ * an owner group whose members own the circle, and one member row per account. Knows nothing about what apps share with a circle.
  */
 export class ModuleBE_Circles_Class
 	extends Module<Config>
@@ -141,9 +143,19 @@ export class ModuleBE_Circles_Class
 		return this.acceptInvite(SessionKey_Account_BE.get()._id, body.token, body.card);
 	}
 
-	@ApiHandler(ApiDef_Circles.transfer)
-	async handleTransfer(body: API_Circles['transfer']['Body']): Promise<void> {
-		await this.transfer(body.circleId, body.accountId);
+	@ApiHandler(ApiDef_Circles.listOwners)
+	async handleListOwners(body: API_Circles['listOwners']['Body']): Promise<API_Circles['listOwners']['Response']> {
+		return {accountIds: await this.listOwners(body.circleId)};
+	}
+
+	@ApiHandler(ApiDef_Circles.addOwner)
+	async handleAddOwner(body: API_Circles['addOwner']['Body']): Promise<void> {
+		await this.addOwner(body.circleId, body.accountId);
+	}
+
+	@ApiHandler(ApiDef_Circles.removeOwner)
+	async handleRemoveOwner(body: API_Circles['removeOwner']['Body']): Promise<void> {
+		await this.removeOwner(body.circleId, body.accountId);
 	}
 
 	@ApiHandler(ApiDef_Circles.deleteCircle)
@@ -163,32 +175,32 @@ export class ModuleBE_Circles_Class
 
 	// --- Circle operations ---
 
-	/** Any signed-in human. Creates the circle group, the owner group, the circles row and the owner's member row. */
+	/**
+	 * Any signed-in human, and as that person. One transaction creates the circle group, the owner group, the circles row and the creator's member row.
+	 * The creator is a member of both groups.
+	 */
 	async createCircle(accountId: UniqueId, label: string, card?: CircleMemberCard): Promise<UniqueId> {
 		await this.assertHumanCaller(accountId);
 		const circleId = generateHex(32) as UniqueId;
 		const ownerPersonalGroupId = personalGroupIdOf(accountId);
 
-		await this.runAsBookkeeping(() => ModuleBE_AccessGroupDB.create.all([
-			{_id: circleGroupId(circleId), type: 'circle', key: 'circle', label: `Circle: ${label}`, members: []},
-			{_id: circleOwnerGroupId(circleId), type: 'circle', key: 'circle-owner', label: `Circle owner: ${label}`, members: [ownerPersonalGroupId]},
-		]));
-
-		await withCircleWrite('create', async () => {
+		await withCircleWrite('create', () => ModuleBE_CircleDB.runTransaction(async () => {
+			await ModuleBE_AccessGroupDB.create.all([
+				{_id: circleGroupId(circleId), type: 'circle', key: 'circle', label: `Circle: ${label}`, members: [ownerPersonalGroupId]},
+				{_id: circleOwnerGroupId(circleId), type: 'circle', key: 'circle-owner', label: `Circle owner: ${label}`, members: [ownerPersonalGroupId]},
+			]);
 			await ModuleBE_CircleDB.create.item({
 				_id: stringToUniqueId<DatabaseDef_Circle['dbKey']>(circleId),
 				label,
-				ownerAccountId: accountId,
 				invites: [],
 			});
 			await ModuleBE_CircleMemberDB.create.item({
 				circleId,
 				accountId,
-				role: 'owner',
 				joinedAt: currentTimeMillis(),
 				...(card ? {card} : {}),
 			});
-		});
+		}, 'create-circle'));
 
 		return circleId;
 	}
@@ -226,12 +238,12 @@ export class ModuleBE_Circles_Class
 	/** The only read a non-member gets: after the token and the stored invite check out. */
 	async invitePreview(token: string): Promise<Response_CircleInvitePreview> {
 		const {circle, members} = await this.resolveInvite(token);
-		const owner = members.find(member => member.role === 'owner');
+		const owners = new Set(await circleOwnerIds(circle._id));
 		return {
 			circleId: circle._id,
 			label: circle.label,
 			memberCount: members.length,
-			...(owner?.card ? {ownerCard: owner.card} : {}),
+			ownerCards: filterInstances(members.filter(member => owners.has(member.accountId)).map(member => member.card)),
 		};
 	}
 
@@ -250,7 +262,6 @@ export class ModuleBE_Circles_Class
 		const member = await this.runAsBookkeeping(() => withCircleWrite('create', () => ModuleBE_CircleMemberDB.create.item({
 			circleId: circle._id,
 			accountId,
-			role: 'member',
 			inviteId: invite.id,
 			joinedAt: currentTimeMillis(),
 			...(card ? {card} : {}),
@@ -259,48 +270,49 @@ export class ModuleBE_Circles_Class
 		return {circleId: circle._id, memberId: member._id};
 	}
 
-	/** Owner only. The target must be a member. Swaps the roles, the circle's owner and the owner group's member. */
-	async transfer(circleId: UniqueId, accountId: UniqueId): Promise<void> {
+	/** The accounts that own the circle. Any member may ask. */
+	async listOwners(circleId: UniqueId): Promise<UniqueId[]> {
+		await this.loadCircle(circleId);
+		return circleOwnerIds(circleId);
+	}
+
+	/** Owner only. The target must be a member, and keeps being an owner until removed or leaving. */
+	async addOwner(circleId: UniqueId, accountId: UniqueId): Promise<void> {
 		await this.assertCircleOwner(circleId);
-		const circle = await this.loadCircle(circleId);
-		const members = await ModuleBE_CircleMemberDB.query.where({circleId});
-		const currentOwner = members.find(member => member.role === 'owner');
-		const target = members.find(member => member.accountId === accountId);
-		if (!currentOwner)
-			throw HttpCodes._5XX.INTERNAL_SERVER_ERROR(`Circle has no owner row: ${circleId}`);
-
-		if (!target)
-			throw HttpCodes._4XX.BAD_REQUEST('The new owner must be a member of the circle');
-
-		if (target._id === currentOwner._id)
-			throw HttpCodes._4XX.BAD_REQUEST('Already the owner');
-
-		await withCircleWrite('transfer', async () => {
-			await ModuleBE_CircleMemberDB.set.item({...target, role: 'owner'});
-			await ModuleBE_CircleMemberDB.set.item({...currentOwner, role: 'member'});
-			await ModuleBE_CircleDB.set.item({...circle, ownerAccountId: accountId});
+		await this.changeOwners(async () => {
+			const target = await this.loadMember(circleId, accountId);
+			// Saving the row locks it, so the member cannot leave while becoming an owner.
+			await ModuleBE_CircleMemberDB.set.item(target);
+			await addCircleOwner(circleId, accountId);
 		});
+	}
 
-		await this.runAsBookkeeping(async () => {
-			const ownerGroup = await ModuleBE_AccessGroupDB.query.uniqueAssert(circleOwnerGroupId(circleId));
-			await ModuleBE_AccessGroupDB.set.item({...ownerGroup, members: [personalGroupIdOf(accountId)]});
+	/** Owner only. The target stays a member. Refused for the last owner. */
+	async removeOwner(circleId: UniqueId, accountId: UniqueId): Promise<void> {
+		await this.assertCircleOwner(circleId);
+		await this.changeOwners(async () => {
+			await this.loadMember(circleId, accountId);
+			await removeCircleOwner(circleId, accountId);
 		});
 	}
 
 	/**
 	 * Owner only. Each member row is deleted through the normal delete (so `__onCircleLeaving` fires),
-	 * the owner's last; then the circles row; then both groups leave every group they are a member of; then both groups.
+	 * the caller's own last, so the caller can still read the circle and try again when a listener fails; then the circles row; then both groups leave every group they are a member of; then both groups.
 	 * Example: Family was shared into a scope's reader group. The delete takes Family out of that group first.
 	 */
 	async deleteCircle(circleId: UniqueId): Promise<void> {
 		await this.assertCircleOwner(circleId);
 		const circle = await this.loadCircle(circleId);
 		const members = await ModuleBE_CircleMemberDB.query.where({circleId});
-		const ordered = [...members.filter(member => member.role !== 'owner'), ...members.filter(member => member.role === 'owner')];
-		for (const member of ordered)
-			await ModuleBE_CircleMemberDB.delete.unique(member._id);
+		const callerId = MemKey_AccountId.get();
+		const ordered = [...members.filter(member => member.accountId !== callerId), ...members.filter(member => member.accountId === callerId)];
+		await withCircleWrite('delete', async () => {
+			for (const member of ordered)
+				await ModuleBE_CircleMemberDB.delete.unique(member._id);
 
-		await withCircleWrite('delete', () => ModuleBE_CircleDB.delete.unique(circle._id));
+			await ModuleBE_CircleDB.delete.unique(circle._id);
+		});
 
 		await this.runAsBookkeeping(async () => {
 			const groupIds = [circleGroupId(circleId), circleOwnerGroupId(circleId)];
@@ -382,6 +394,19 @@ export class ModuleBE_Circles_Class
 		return circle;
 	}
 
+	private async loadMember(circleId: UniqueId, accountId: UniqueId): Promise<DB_CircleMember> {
+		const [member] = await ModuleBE_CircleMemberDB.query.where({circleId, accountId});
+		if (!member)
+			throw HttpCodes._4XX.BAD_REQUEST('An owner must be a member of the circle');
+
+		return member;
+	}
+
+	/** Two changes of the same owners meet as a write conflict. The later one runs again and sees the first. */
+	private changeOwners(action: () => Promise<void>): Promise<void> {
+		return retryOnConflict(() => ModuleBE_CircleMemberDB.runTransaction(action, 'circle-owners'));
+	}
+
 	private callerAccessIds(): UniqueId[] {
 		return filterDuplicates(Object.values(MemKey_UserAccessIds.get({})).flat());
 	}
@@ -392,7 +417,7 @@ export class ModuleBE_Circles_Class
 	 */
 	private async assertCircleOwner(circleId: UniqueId): Promise<void> {
 		if (!this.callerAccessIds().includes(circleOwnerGroupId(circleId)))
-			throw HttpCodes._4XX.FORBIDDEN('Only the circle owner can do this');
+			throw HttpCodes._4XX.FORBIDDEN('Only a circle owner can do this');
 
 		await this.assertHumanCaller(MemKey_AccountId.get());
 	}
