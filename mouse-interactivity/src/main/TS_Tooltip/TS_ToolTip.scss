@@ -39,8 +39,11 @@
   overflow-x: hidden;
   overflow-y: auto;
   max-height: 60vh;
-  border-radius: 2px;
-  box-shadow: 1px 1px 4px 0 rgba(0, 0, 0, 0.3);
-  border: solid 1px transparent;
-  background-color: white;
+  padding: var(--ts-tooltip--padding);
+  border-radius: var(--ts-tooltip--radius);
+  box-shadow: var(--ts-tooltip--shadow);
+  border: solid 1px var(--ts-tooltip--border);
+  background-color: var(--ts-tooltip--bg);
+  color: var(--ts-tooltip--text);
+  font-size: var(--ts-tooltip--font-size);
 }

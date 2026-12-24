@@ -308,6 +308,16 @@
   --ts-label--tooltip-font-size: var(--font-size-control);
   --ts-label--tooltip-arrow-size: 6px;
 
+  // Tooltip (mouse-interactivity TS_ToolTip.scss). Themes remap --color-*;
+  // dark and light pick these up without a per-theme tooltip block.
+  --ts-tooltip--bg: var(--color-surface-overlay);
+  --ts-tooltip--text: var(--color-text-primary);
+  --ts-tooltip--border: var(--color-border-strong);
+  --ts-tooltip--padding: var(--space-sm) var(--space-md);
+  --ts-tooltip--radius: var(--radius-sm);
+  --ts-tooltip--font-size: var(--font-size-control);
+  --ts-tooltip--shadow: 1px 1px 4px 0 rgba(0, 0, 0, 0.3);
+
   // PropRenderer (prop-renderer/v1/TS_PropRenderer.scss) — matches design-language gallery samples
   --ts-prop-renderer--label-color: var(--color-text-muted);
   --ts-prop-renderer--label-color-disabled: var(--color-text-disabled);
