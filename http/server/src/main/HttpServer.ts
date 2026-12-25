@@ -62,6 +62,13 @@ const DefaultHttpServerConfig: HttpServerConfig = {
 
 const rawBodyRouteKey = (method: string, path: string) => `${method.toUpperCase()} ${path}`;
 
+/**
+ * Prefer the TLS 1.3 hybrid group X25519MLKEM768, then the runtime default groups
+ * (including X25519 and secp256r1) so classical clients still connect.
+ * OpenSSL's DEFAULT keyword keeps the runtime fallback list after the hybrid group.
+ */
+const HttpsKeyExchangeGroups = 'X25519MLKEM768:DEFAULT';
+
 export class HttpServer
 	extends Logger {
 
@@ -308,7 +315,13 @@ export class HttpServer
 		if (!ssl.cert.startsWith('-----BEGIN'))
 			cert = fs.readFileSync(ssl.cert, 'utf8');
 
-		return createHttpsServer({key, cert, rejectUnauthorized: false, requestCert: false}, this.getExpress());
+		return createHttpsServer({
+			key,
+			cert,
+			rejectUnauthorized: false,
+			requestCert: false,
+			ecdhCurve: HttpsKeyExchangeGroups,
+		}, this.getExpress());
 	}
 
 	getPort(): number | undefined {
