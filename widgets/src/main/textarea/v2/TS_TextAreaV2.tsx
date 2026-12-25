@@ -151,8 +151,7 @@ export class TS_TextAreaV2
 				if (this.props.trim)
 					value = value.trim();
 				if (this.props.onAccept) {
-					if (value !== this.props.value)
-						this.props.onAccept(value, ev);
+					this.props.onAccept(value, ev);
 					ev.stopPropagation();
 				}
 			}
