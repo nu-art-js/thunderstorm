@@ -1,3 +1,9 @@
+/*
+ * @nu-art/permissions-backend - Permissions Backend
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
+ * Licensed under the Apache License, Version 2.0
+ */
+
 import {_keys, ApiException, asDispatchKey, BadImplementationException, batchActionParallel, currentTimeMillis, Dispatcher, exists, filterDuplicates, filterInstances, flatArray, Module, OnDispatch, UniqueId} from '@nu-art/ts-common';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
 import type {DB_Prototype} from '@nu-art/db-api-shared';
@@ -16,12 +22,14 @@ import type {
 	ScopedAccessIds
 } from '@nu-art/permissions-shared';
 import {
+	AccessGroup_DbKey,
 	AccessScope_Self,
 	AllDocumentAccessKeys,
 	getAllRegisteredScopes,
 	getPermissionScopeValues,
 	getRegisteredGroupDefinitions,
 	GroupId_ReadBucket,
+	PermissionScope_DbKey,
 	PermissionScope_Developer,
 	PermissionScope_ServiceAccount,
 	permissionScopeId,
@@ -40,7 +48,7 @@ import {
 } from '@nu-art/firebase-backend';
 import {MemKey_CallerAccessBound, MemKey_ServiceAccountId, MemKey_SessionExtraReaders, MemKey_UserAccessIds, MemKey_UserScopePermissions} from '../consts.js';
 import {ModuleBE_PermissionsAssert} from './ModuleBE_PermissionsAssert.js';
-import {type AccessContextResolver, asSystem, ModuleBE_DocumentAccess, withDocumentAccessBypass} from '@nu-art/document-access-backend';
+import {type AccessContextResolver, asSystem, extendStamp, ModuleBE_DocumentAccess, withDocumentAccessBypass} from '@nu-art/document-access-backend';
 import {registerPermissionsAccessHooks} from '../document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
@@ -1224,6 +1232,36 @@ class ModuleBE_Permissions_Class
 		this.logInfoBold(`Created ${toCreate.length} service account access groups`);
 	}
 
+	/**
+	 * A stored row written before stamping has no `__access`. A normal save then
+	 * refuses the write, and an asSystem update leaves the row unstamped. Setup
+	 * writes the same create stamp a new row would get: the collection resolver,
+	 * then extendStamp. The permissions bypass keeps that bag on the write.
+	 */
+	private async stampUnstampedPermissionScope(scope: Pick<DB_PermissionScope, '_id' | 'key' | 'value'>) {
+		const existing = await ModuleBE_PermissionScopeDB.query.uniqueUnmanipulated(scope._id) as (DB_PermissionScope & {__access?: DocumentAccessInner}) | undefined;
+		if (!exists(existing) || exists(existing.__access))
+			return;
+
+		await withDocumentAccessBypass(() => ModuleBE_PermissionScopeDB.set.item({
+			...existing,
+			__access: extendStamp(PermissionScope_DbKey, existing, this.permissionsAccessResolver(existing).__access, true),
+		} as DB_PermissionScope));
+		this.logInfo(`Stamped permission scope id=${scope._id}`);
+	}
+
+	private async stampUnstampedAccessGroup(groupId: DatabaseDef_AccessGroup['id']) {
+		const existing = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(groupId) as (DB_AccessGroup & {__access?: DocumentAccessInner}) | undefined;
+		if (!exists(existing) || exists(existing.__access))
+			return;
+
+		await withDocumentAccessBypass(() => ModuleBE_AccessGroupDB.set.item({
+			...existing,
+			__access: extendStamp(AccessGroup_DbKey, existing, this.accessGroupAccessResolver(existing).__access, true),
+		} as DB_AccessGroup));
+		this.logInfo(`Stamped access group id=${groupId}`);
+	}
+
 	// --- Bootstrap: ensure permissions infrastructure access groups ---
 
 	private async ensurePermissionsInfraAccessGroups() {
@@ -1231,6 +1269,9 @@ class ModuleBE_Permissions_Class
 			accessKey,
 			groupId: PermissionsInfraGroupIds[accessKey],
 		}));
+
+		for (const entry of entries)
+			await this.stampUnstampedAccessGroup(entry.groupId);
 
 		const existing = filterInstances(await ModuleBE_AccessGroupDB.query.all(entries.map(e => e.groupId)));
 		const existingMap = new Map(existing.map(g => [g._id, g]));
@@ -1268,6 +1309,9 @@ class ModuleBE_Permissions_Class
 		if (scopeEntities.length === 0)
 			return;
 
+		for (const scopeEntity of scopeEntities)
+			await this.stampUnstampedPermissionScope(scopeEntity);
+
 		await ModuleBE_PermissionScopeDB.set.all(scopeEntities);
 		this.logInfoBold(`Ensured ${scopeEntities.length} scope entities`);
 	}
@@ -1275,6 +1319,7 @@ class ModuleBE_Permissions_Class
 	// --- Bootstrap: ensure default group ---
 
 	private async ensureDefaultGroup() {
+		await this.stampUnstampedAccessGroup(GroupId_AppDefault);
 		const existing = await ModuleBE_AccessGroupDB.query.unique(GroupId_AppDefault);
 		const grants = dispatcher_collectDefaultScopeValues.dispatchModule().flat();
 		const scopeEntries = filterDuplicates(grants.map(grant => {
@@ -1346,6 +1391,7 @@ class ModuleBE_Permissions_Class
 	private async ensurePermissionsAdminGroup() {
 		const scopeEntries = permissionsAdminScopeEntries();
 
+		await this.stampUnstampedAccessGroup(GroupId_PermissionsAdmin);
 		const existingAdmin = await ModuleBE_AccessGroupDB.query.unique(GroupId_PermissionsAdmin);
 		const adminMembers = filterDuplicates([GroupId_BootstrapServiceAccount, ...(existingAdmin?.members ?? [])]);
 		this.logDebug(`[FIRST_USER] ensurePermissionsAdminGroup: id=${GroupId_PermissionsAdmin}, existing=${!!existingAdmin}, members=${JSON.stringify(adminMembers)}, scopes=${scopeEntries.length}`);
@@ -1372,6 +1418,9 @@ class ModuleBE_Permissions_Class
 			def,
 			groupId: hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>(`group/${def.key}`),
 		}));
+
+		for (const entry of entries)
+			await this.stampUnstampedAccessGroup(entry.groupId);
 
 		const existing = filterInstances(await ModuleBE_AccessGroupDB.query.all(entries.map(e => e.groupId)));
 		const existingMap = new Map(existing.map(g => [g._id, g]));
@@ -1412,6 +1461,7 @@ class ModuleBE_Permissions_Class
 	}
 
 	private async ensureReadBucketGroup() {
+		await this.stampUnstampedAccessGroup(GroupId_ReadBucket);
 		const existing = await ModuleBE_AccessGroupDB.query.unique(GroupId_ReadBucket);
 		const accounts = await ModuleBE_AccountDB.query.where({});
 		const members = filterDuplicates([

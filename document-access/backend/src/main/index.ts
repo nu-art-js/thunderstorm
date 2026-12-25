@@ -6,6 +6,6 @@
 
 export * from './access-context.js';
 export * from './access-fields.js';
-export {registerDocumentAccessHooks, unregisterDocumentAccessHooks, type DocumentAccessHooks, type StampedItem} from './hooks.js';
+export {extendStamp, registerDocumentAccessHooks, unregisterDocumentAccessHooks, type DocumentAccessHooks, type StampedItem} from './hooks.js';
 export * from './enforcement.js';
 export * from './ModuleBE_DocumentAccess.js';
