@@ -27,7 +27,7 @@ export const MemKey_ServiceAccountId = new MemKey<string>('service-account-id');
 export {MemKey_UserAccessIds} from '@nu-art/document-access-backend';
 
 /** Set by `boundCallerAccessBy` so a later reload of this request applies the same bound. */
-export type CallerAccessBound = {accountId: UniqueId; exemptGroupIds: UniqueId[]};
+export type CallerAccessBound = {accountId: UniqueId};
 export const MemKey_CallerAccessBound = new MemKey<CallerAccessBound>('caller-access-bound');
 
 /**

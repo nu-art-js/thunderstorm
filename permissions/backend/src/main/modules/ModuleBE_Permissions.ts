@@ -35,7 +35,7 @@ import {
 	permissionScopeId,
 	type PermissionScope,
 } from '@nu-art/permissions-shared';
-import {graph_ProjectSetup, projectSetupReaches} from '@nu-art/action-processor-backend';
+import {graph_ProjectSetup, ModuleBE_ActionProcessor, projectSetupReaches} from '@nu-art/action-processor-backend';
 import {ModuleBE_PermissionScopeDB} from '../_entity/permission-scope/ModuleBE_PermissionScopeDB.js';
 import {ModuleBE_UserPermissionsDB} from '../_entity/user-permissions/ModuleBE_UserPermissionsDB.js';
 import type {AccessGroupChange, OnAccessGroupChanged} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
@@ -52,7 +52,7 @@ import {type AccessContextResolver, asSystem, extendStamp, ModuleBE_DocumentAcce
 import {registerPermissionsAccessHooks} from '../document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
-import {DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
+import {AccountType_User, DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
 import {HttpCodes} from '@nu-art/api-types';
 import {dispatcher_readerRemoving, type ShareTargetApprover, type ShareTargetRequest} from '../document-share-events.js';
 import {dispatcher_accountAccessChanged} from '../access-change-events.js';
@@ -141,6 +141,7 @@ const dispatcher_collectDefaultScopeValues = new Dispatcher<CollectDefaultScopeV
 
 export const DispatchKey_PermissionsGroups = asDispatchKey('setup.permissions-groups');
 export const DispatchKey_PermissionsReadBucket = asDispatchKey('setup.permissions-read-bucket');
+export const ActionKey_PermissionsDefaultMembers = 'permissions-default-members';
 
 const PreCloseKey_PermissionsRematerialize = 'permissions.rematerialize';
 
@@ -162,6 +163,7 @@ class ModuleBE_Permissions_Class
 	/** Dirty rematerialize state scoped to an open TX wrapper — never module-global. */
 	private readonly dirtyByTx = new WeakMap<TransactionWrapper, PermissionsTxDirty>();
 	private shareTargetApprover: ShareTargetApprover = () => true;
+	private defaultMembersActionRegistered = false;
 
 	constructor() {
 		super();
@@ -271,6 +273,30 @@ class ModuleBE_Permissions_Class
 		this.setAccessContextResolver(ModuleBE_SessionDB, this.sessionAccessResolver);
 		registerPermissionsAccessHooks();
 		ModuleBE_DocumentAccess.wireAllModules();
+		this.registerDefaultMembersAction();
+	}
+
+	/**
+	 * Repair action for environments whose Default group is missing users or whose
+	 * Default / Permissions Admin scopes drifted. Setup already does the same work;
+	 * this action is the admin-screen repair after a deploy.
+	 */
+	private registerDefaultMembersAction() {
+		if (this.defaultMembersActionRegistered)
+			return;
+
+		ModuleBE_ActionProcessor.registerAction({
+			key: ActionKey_PermissionsDefaultMembers,
+			label: 'Default group members',
+			group: 'Maintenance',
+			description: 'Ensure Default and Permissions Admin, write the agreed scopes onto those groups, and add every user account to Default. Service accounts stay out. A second run writes nothing new. Run after deploy when existing users are missing from Default.',
+			destructive: true,
+			processor: async logger => {
+				await this.ensureDefinedGroups();
+				logger.logInfo(`permissions-default-members done`);
+			},
+		}, this);
+		this.defaultMembersActionRegistered = true;
 	}
 
 	setAccessContextResolver<Database extends DB_Prototype>(
@@ -426,6 +452,7 @@ class ModuleBE_Permissions_Class
 			await this.ensurePermissionsAdminGroup();
 			await this.ensureAppDefinedGroups();
 			await this.syncPersonalGroupsForExistingAccounts();
+			await this.addExistingUsersToDefaultGroup();
 			await this.recomputePermissionsForAllUsers();
 			this.logInfoBold('Recomputed UserPermissions for all users');
 			this.logDebug('[FIRST_USER] bootstrap: ensureDefinedGroups complete');
@@ -442,8 +469,16 @@ class ModuleBE_Permissions_Class
 		});
 	}
 
-	/** Read-bucket membership only; never fails the registration. */
+	/**
+	 * Every new user joins Default at registration. Read-bucket membership is added
+	 * when setup reaches that action; a read-bucket failure does not fail registration.
+	 */
 	async __onNewUserRegistered(account: DB_Account) {
+		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, async () => {
+			await this.ensurePersonalAccessGroup(account);
+			await this.addToDefaultGroup(account);
+		});
+
 		if (!this.usesReadBucket())
 			return;
 
@@ -935,50 +970,33 @@ class ModuleBE_Permissions_Class
 		if (!bound)
 			return;
 
-		await this.boundCallerAccessBy(bound.accountId, bound.exemptGroupIds);
+		await this.boundCallerAccessBy(bound.accountId);
 	}
 
 	/**
 	 * Limit this request to what another account may also reach.
-	 * Access ids: keep those the bounding account holds, plus the caller's own personal ids and the `exemptGroupIds` the caller holds. Nothing is added.
-	 * Scopes: cap each at the bounding account's value. Drop a scope it lacks. Keep scopes the exempt groups grant.
+	 * Access ids: keep those the bounding account holds, plus the caller's own personal ids. Nothing is added.
+	 * Scopes: cap each at the bounding account's value. Drop a scope it lacks.
 	 * Example: a job holds knowledge readers [A, B] and the person signed in holds A only, so the request runs with [A].
 	 * Example: the job holds `tasks:write`, the person `tasks:read`, so the request has `tasks:read`.
 	 */
-	async boundCallerAccessBy(boundingAccountId: UniqueId, exemptGroupIds: UniqueId[] = []): Promise<void> {
-		MemKey_CallerAccessBound.set({accountId: boundingAccountId, exemptGroupIds});
+	async boundCallerAccessBy(boundingAccountId: UniqueId): Promise<void> {
+		MemKey_CallerAccessBound.set({accountId: boundingAccountId});
 		const boundingId = stringToUniqueId<DatabaseDef_UserPermissions['dbKey']>(boundingAccountId);
 		// Consented unmanipulated read: the bounding row belongs to another account, so the caller's filter cannot see it.
 		const bounding = await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(boundingId);
 		const current = MemKey_UserAccessIds.get({});
-		const exempt = new Set<string>([...(current[AccessScope_Self] ?? []), ...exemptGroupIds]);
+		const selfIds = new Set<string>(current[AccessScope_Self] ?? []);
 		const allowed = new Set<string>(Object.values(bounding?.accessIds ?? {}).flat());
 
 		const accessIds: ScopedAccessIds = {};
 		for (const key of _keys(current)) {
-			const kept = (current[key] ?? []).filter(id => exempt.has(id) || allowed.has(id));
+			const kept = (current[key] ?? []).filter(id => selfIds.has(id) || allowed.has(id));
 			if (kept.length)
 				accessIds[key] = kept;
 		}
 		MemKey_UserAccessIds.set(accessIds);
-
-		// Only an exempt group the caller holds grants its scopes. Example: a job without Record usage gains nothing from usage-create.
-		const held = new Set<string>(Object.values(current).flat());
-		const exemptScopes = await this.scopeEntriesOfGroups(exemptGroupIds.filter(id => held.has(id)));
-		const capped = this.capScopeEntries(MemKey_UserScopePermissions.get([]), bounding?.scopeEntries ?? []);
-		MemKey_UserScopePermissions.set(filterDuplicates([...capped, ...exemptScopes]));
-	}
-
-	/** Scope entries the given groups carry directly, as `key:value` strings. */
-	private async scopeEntriesOfGroups(groupIds: UniqueId[]): Promise<string[]> {
-		if (!groupIds.length)
-			return [];
-
-		const typedIds = groupIds.map(id => stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(id));
-		// Consented unmanipulated read: the exempt groups are the caller's own, read by id only to learn their scopes.
-		const groups = filterInstances(await Promise.all(typedIds.map(id => ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(id))));
-		const scopeIds = filterDuplicates(groups.flatMap(group => group.scopeEntries ?? []));
-		return scopeIds.length ? this.resolveScopeIdsToStrings(scopeIds) : [];
+		MemKey_UserScopePermissions.set(this.capScopeEntries(MemKey_UserScopePermissions.get([]), bounding?.scopeEntries ?? []));
 	}
 
 	/**
@@ -1448,7 +1466,7 @@ class ModuleBE_Permissions_Class
 
 	// --- Bootstrap: sync personal groups for existing accounts ---
 
-	/** Setup action: bootstrap SA, infra, scope, default, admin and app-defined groups; personal groups; recompute. Idempotent. */
+	/** Setup action: bootstrap SA, infra, scope, default, admin and app-defined groups; personal groups; every user in Default; recompute. Idempotent. */
 	@OnDispatch(graph_ProjectSetup, {key: DispatchKey_PermissionsGroups})
 	async setupPermissionsGroups(): Promise<void> {
 		await this.ensureDefinedGroups();
@@ -1485,6 +1503,25 @@ class ModuleBE_Permissions_Class
 
 		for (const account of accounts)
 			await this.ensurePersonalAccessGroup(account);
+	}
+
+	/** Union every user account into Default. Service accounts stay out. Never removes a member. */
+	private async addExistingUsersToDefaultGroup() {
+		const defaultGroup = await ModuleBE_AccessGroupDB.query.unique(GroupId_AppDefault);
+		if (!defaultGroup)
+			return;
+
+		const accounts = await ModuleBE_AccountDB.query.where({});
+		const userMemberIds = accounts
+			.filter(account => account.type === AccountType_User)
+			.map(account => stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id));
+		const missing = userMemberIds.filter(id => !defaultGroup.members.includes(id));
+		if (missing.length === 0)
+			return;
+
+		defaultGroup.members = filterDuplicates([...defaultGroup.members, ...missing]);
+		await ModuleBE_AccessGroupDB.set.item(defaultGroup);
+		this.logInfo(`default-group membersAdded=${missing.length} members=${defaultGroup.members.length}`);
 	}
 }
 
