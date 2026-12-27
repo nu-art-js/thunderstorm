@@ -1,7 +1,7 @@
 /*
  * Thunderstorm is a full web app framework!
  *
- * Copyright (C) 2020 Adam van der Kruk aka TacB0sS
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,6 +23,13 @@ export type StormConfig = {
 	envKey: string;
 	pathToDefaultConfig: string;
 	pathToEnvOverrideConfig: string;
+	/**
+	 * Storm serves GET / `{ok, app, version}` unless this is false.
+	 * Default is on. Session middleware skips the route only when the product filter excludes `ApiDef_Root.liveliness`.
+	 */
+	rootLiveliness?: boolean;
+	/** Name returned as `app` on GET /. Default `thunderstorm`. */
+	appName?: string;
 };
 
 export abstract class BaseStorm

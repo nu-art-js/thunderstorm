@@ -5,6 +5,7 @@
  */
 
 export * from './api-types.js';
+export * from './api-def.js';
 export * from './types.js';
 export * from './error-types.js';
 export * from './headers.js';
