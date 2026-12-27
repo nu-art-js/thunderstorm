@@ -144,6 +144,7 @@ export function DevToolsFlowDetail(props: Props) {
 									<span className={stepIndexClass(stepStatus)}>{index + 1}</span>
 									<div className="dev-tools__step-text">
 										<div className="dev-tools__step-line">
+											<CopyStepName name={stepName}/>
 											<span className="dev-tools__step-name">{stepName}</span>
 											{tags.map(tag => <span key={tag} className="dev-tools__share">{tag}</span>)}
 										</div>
@@ -181,7 +182,7 @@ export function DevToolsFlowDetail(props: Props) {
 				<ConfirmRun
 					title={confirm.title}
 					environment={props.environment}
-					token={leaf ? title : props.environment}
+					token={title}
 					leaf={leaf}
 					once={props.action.once === true}
 					steps={confirm.keys.map(key => ({
@@ -355,8 +356,10 @@ function ConfirmRun(props: {
 							: 'The server runs them in order and stops at the first failure. You can close this tab while it runs.'}
 					</p>
 					<ol className="dev-tools__confirm-steps">
-						{props.steps.map(step => (
+						{props.steps.map((step, index) => (
 							<li key={step.name}>
+								<CopyStepName name={step.name} onCopied={() => input.current?.focus()}/>
+								<span className="dev-tools__confirm-step-index">{index + 1}</span>
 								<span className="dev-tools__confirm-step-name">{step.name}</span>
 								{step.destructive && (
 									<span className="dev-tools__confirm-removes">
@@ -367,13 +370,17 @@ function ConfirmRun(props: {
 							</li>
 						))}
 					</ol>
-					<label className="dev-tools__confirm-label" htmlFor="dev-tools-environment">
-						Type <code className="dev-tools__code">{props.token}</code> to confirm
-					</label>
+					<div className="dev-tools__confirm-label">
+						<CopyStepName name={props.token} onCopied={() => input.current?.focus()}/>
+						<label htmlFor="dev-tools-environment">Type</label>
+						<code className="dev-tools__code">{props.token}</code>
+						<label htmlFor="dev-tools-environment">to confirm</label>
+					</div>
 					<input
 						ref={input}
 						id="dev-tools-environment"
 						className="dev-tools__confirm-input"
+						aria-label={`Type ${props.token} to confirm`}
 						value={typed}
 						autoComplete="off"
 						onChange={event => setTyped(event.target.value)}
@@ -390,6 +397,35 @@ function ConfirmRun(props: {
 				</div>
 			</div>
 		</div>
+	);
+}
+
+function CopyStepName(props: {name: string; onCopied?: () => void}) {
+	const [copied, setCopied] = useState(false);
+	const timer = useRef<number | undefined>(undefined);
+	useEffect(() => () => window.clearTimeout(timer.current), []);
+
+	return (
+		<button
+			type="button"
+			className={copied ? 'dev-tools__copy dev-tools__copy--done' : 'dev-tools__copy'}
+			aria-label={copied ? `Copied ${props.name}` : `Copy ${props.name}`}
+			title={copied ? 'Copied' : 'Copy'}
+			onClick={async event => {
+				event.stopPropagation();
+				try {
+					await navigator.clipboard.writeText(props.name);
+				} catch {
+					return;
+				}
+				setCopied(true);
+				window.clearTimeout(timer.current);
+				timer.current = window.setTimeout(() => setCopied(false), 1500);
+				props.onCopied?.();
+			}}
+		>
+			<span className="dev-tools__copy-glyph" aria-hidden="true"/>
+		</button>
 	);
 }
 
