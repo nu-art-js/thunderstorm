@@ -5,7 +5,7 @@
  */
 
 import {expect} from 'chai';
-import {Day, Hour} from '@nu-art/ts-common';
+import {Day, Hour, JwtTools} from '@nu-art/ts-common';
 import {ModuleBE_SecretManager} from '@nu-art/google-services-backend/modules/ModuleBE_SecretManager';
 import {MemorySecretManager} from '@nu-art/google-services-backend/modules/MemorySecretManager';
 import {JWT_Handler, ModuleBE_JWT_Class} from '../../main/_entity/session/ModuleBE_JWT.js';
@@ -117,27 +117,74 @@ describe('JWT secret rotation', () => {
 		expect((await handler.verifySignatureAllowExpired(forged)).validated).to.equal(false);
 	});
 
-	it('rotates on the module timer once init runs', async () => {
+	it('rotateSecrets adds one new secret and keeps the previous', async () => {
 		const manager = new GatedSecretManager();
 		const module = new ModuleBE_JWT_Class();
-		module.setDefaultConfig({rotationCheckInterval: 50});
 		ModuleBE_SecretManager.useClient(manager);
 		const handler = module.jwtHandler<{accountId: string}>({label: 'jwt-rotation-test', secretKey: `jwt-rotation-${++key}`, projectId, rotationIntervalInMs: 0});
 		const first = await handler.create({accountId: 'alice'});
 		const [original] = (await handler.secret.get())!;
 
-		module.init();
-		try {
-			const deadline = Date.now() + 2_000;
-			while ((await handler.secret.get())![0] === original && Date.now() < deadline)
-				await new Promise(resolve => setTimeout(resolve, 5));
-		} finally {
-			module.stopRotation();
-		}
+		await module.rotateSecrets();
 
 		const stored = (await handler.secret.get())!;
-		expect(stored[0]).to.not.equal(original, 'the timer added a new secret');
+		expect(stored[0]).to.not.equal(original, 'the run added a new secret');
 		expect(stored).to.include(original, 'the previous secret is kept');
 		expect((await handler.verifySignature(first)).validated).to.equal(true);
 	});
+
+	it('signs with the new key, tries it before the old key, and drops the oldest on the next rotation', async () => {
+		const handler = handlerOn(new GatedSecretManager(), `jwt-rotation-${++key}`, 0);
+		const first = await handler.create({accountId: 'alice'});
+		const [original] = (await handler.secret.get())!;
+
+		await handler.rotateSecret();
+		const [newest, previous] = (await handler.secret.get())!;
+		expect(previous).to.equal(original);
+		expect((await handler.secret.get())!).to.have.length(2);
+
+		const second = await handler.create({accountId: 'bob'});
+		expect(await signedBy(second, newest)).to.equal(true);
+		expect(await signedBy(second, original)).to.equal(false);
+
+		expect(await secretsTried(handler, second)).to.deep.equal([newest]);
+		expect(await secretsTried(handler, first)).to.deep.equal([newest, original]);
+
+		await handler.rotateSecret();
+		const after = (await handler.secret.get())!;
+		expect(after).to.have.length(2);
+		expect(after).to.not.include(original);
+		expect(after[1]).to.equal(newest);
+
+		const third = await handler.create({accountId: 'cara'});
+		expect(await signedBy(third, after[0])).to.equal(true);
+		expect((await handler.verifySignature(first)).validated).to.equal(false);
+		expect((await handler.verifySignature(second)).validated).to.equal(true);
+		expect((await handler.verifySignature(third)).validated).to.equal(true);
+	});
 });
+
+async function signedBy(jwt: string, secret: string) {
+	try {
+		await JwtTools.verifySignature(jwt, secret);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** The secrets `verifySignature` tries, in order, until one matches. */
+async function secretsTried(handler: JWT_Handler<{accountId: string}>, jwt: string) {
+	const tried: string[] = [];
+	const verify = JwtTools.verifySignature;
+	JwtTools.verifySignature = async (token, secret) => {
+		tried.push(secret);
+		return verify(token, secret);
+	};
+	try {
+		await handler.verifySignature(jwt);
+		return tried;
+	} finally {
+		JwtTools.verifySignature = verify;
+	}
+}

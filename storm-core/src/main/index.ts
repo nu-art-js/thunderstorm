@@ -5,5 +5,6 @@
  */
 
 export * from './BaseStorm.js';
+export * from './ModuleBE_RootLiveliness.js';
 export * from './RouteResolver_ModulePath.js';
 export * from './Storm.js';

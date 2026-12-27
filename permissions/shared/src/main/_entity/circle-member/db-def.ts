@@ -1,9 +1,7 @@
-import {tsValidateExists, tsValidateNumber, tsValidateOptionalId, tsValidateUniqueId, tsValidateValue, type Validator} from '@nu-art/ts-common';
-import {Database} from '@nu-art/db-api-shared';
-import {CircleMember_DbKey, CircleMemberCard, CircleMemberRole, DatabaseDef_CircleMember} from './types.js';
+import {tsValidateExists, tsValidateNumber, tsValidateOptionalId, tsValidateUniqueId, type Validator} from '@nu-art/ts-common';
+import {Database, defineVersionUpgradeProcessor} from '@nu-art/db-api-shared';
+import {CircleMember_DbKey, CircleMemberCard, DatabaseDef_CircleMember} from './types.js';
 import {PermissionDBGroup} from '../../consts.js';
-
-const circleMemberRoles: CircleMemberRole[] = ['owner', 'member'];
 
 /** True for `{...}` literals only: not arrays, dates or class instances. */
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -25,7 +23,6 @@ export const tsValidateCircleMemberCard: Validator<CircleMemberCard> = [tsValida
 const Validator_ModifiableProps: DatabaseDef_CircleMember['modifiablePropsValidator'] = {
 	circleId: tsValidateUniqueId,
 	accountId: tsValidateUniqueId,
-	role: tsValidateValue(circleMemberRoles),
 	inviteId: tsValidateOptionalId,
 	joinedAt: tsValidateNumber(),
 	card: tsValidateCircleMemberCard,
@@ -33,10 +30,15 @@ const Validator_ModifiableProps: DatabaseDef_CircleMember['modifiablePropsValida
 
 const Validator_GeneratedProps: DatabaseDef_CircleMember['generatedPropsValidator'] = {};
 
+/** 1.0.0 to 1.1.0: a member row has no role. */
+export const upgradeCircleMember_V1_0_0 = defineVersionUpgradeProcessor<DatabaseDef_CircleMember['dbType']>(item => {
+	delete (item as { role?: unknown }).role;
+});
+
 export const DBDef_CircleMember: Database<DatabaseDef_CircleMember> = {
 	modifiablePropsValidator: Validator_ModifiableProps,
 	generatedPropsValidator: Validator_GeneratedProps,
-	versions: ['1.0.0'],
+	versions: ['1.1.0', '1.0.0'],
 	dbKey: CircleMember_DbKey,
 	entityName: 'CircleMember',
 	frontend: {

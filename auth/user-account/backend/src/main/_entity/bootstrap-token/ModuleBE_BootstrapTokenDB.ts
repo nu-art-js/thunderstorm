@@ -5,6 +5,7 @@ import {API_BootstrapToken, ApiDef_BootstrapToken, DatabaseDef_Account, Database
 import {ModuleBE_JWT, JWT_Handler} from '../session/ModuleBE_JWT.js';
 import {RecursiveObjectOfPrimitives} from '@nu-art/ts-common';
 import {MemKey_AccountId} from '../session/consts.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 type BootstrapClaims = {
 	tokenId: string;
@@ -78,7 +79,7 @@ export class ModuleBE_BootstrapTokenDB_Class
 		const tokenId = claims.tokenId as BootstrapTokenId;
 		const accountId = claims.accountId as AccountId;
 
-		const tokenEntity = await this.query.uniqueAssert(tokenId);
+		const tokenEntity = await asCallerOrSystem(() => this.query.uniqueAssert(tokenId));
 		if (tokenEntity.revoked)
 			throw HttpCodes._4XX.UNAUTHORIZED('Bootstrap token has been revoked');
 

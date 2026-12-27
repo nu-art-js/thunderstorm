@@ -29,7 +29,8 @@ import {qualifyTestMongoDbName} from '../mongo/test-isolation.js';
 import {FirebaseConfig} from '@nu-art/firebase-shared';
 import {MongoClient} from 'mongodb';
 import {LazyMongoConnection} from '../LazyMongoConnection.js';
-import {mongoClientOptions} from '../mongo/mongo-client-options.js';
+import {mongoClientOptions, type MongoClientSettings} from '../mongo/mongo-client-options.js';
+import {installTransientMongoRejectionGuard} from '../mongo/mongo-transient-rejection.js';
 
 
 /**
@@ -49,6 +50,7 @@ export type Firebase_UserCredential = {
  * An abstract class that serves as a base for Firebase session classes.
  */
 export type MongoUrlResolver = (authKey?: string) => string | Promise<string>;
+export type MongoClientSettingsResolver = (authKey?: string) => MongoClientSettings | undefined;
 
 export abstract class FirebaseSession<Config>
 	extends Logger {
@@ -57,6 +59,13 @@ export abstract class FirebaseSession<Config>
 
 	static setMongoUrlResolver(resolver: MongoUrlResolver) {
 		FirebaseSession.mongoUrlResolver = resolver;
+	}
+
+	private static mongoClientSettingsResolver?: MongoClientSettingsResolver;
+
+	/** Where a new client reads its timeouts and minPoolSize (the RTDB `mongo.client` config). Unset → the code defaults. */
+	static setMongoClientSettingsResolver(resolver: MongoClientSettingsResolver) {
+		FirebaseSession.mongoClientSettingsResolver = resolver;
 	}
 
 	app!: App;
@@ -196,18 +205,24 @@ export abstract class FirebaseSession<Config>
 		return FirebaseSession.mongoUrlResolver(this.firebaseAppName);
 	}
 
+	/**
+	 * Does not call `client.connect()`: with credentials it checks out a connection under waitQueueTimeoutMS, and on a cold
+	 * container that checkout times out and the driver closes the topology. The first call connects without that checkout;
+	 * the boot's ensureIndices makes that call, so the pool fills to minPoolSize during boot.
+	 */
 	private createMongoClient(url: string): MongoClient {
-		const client = new MongoClient(url, mongoClientOptions(url));
+		const client = new MongoClient(url, mongoClientOptions(url, FirebaseSession.mongoClientSettingsResolver?.(this.firebaseAppName)));
 		const originalDb = client.db.bind(client);
 		client.db = ((name?: string, options?: Parameters<MongoClient['db']>[1]) =>
 			originalDb(qualifyTestMongoDbName(name ?? 'test'), options)) as MongoClient['db'];
 		this.mongoLazy?.remember(client);
 		this.watchClient(client);
+		installTransientMongoRejectionGuard(message => this.logError(message));
 		this.logInfo('Creating MongoClient');
 		return client;
 	}
 
-	/** `close`, `error`, `topologyClosed`, a stale primary, and a pool that stays full all mean this client is done. */
+	/** `close`, `error`, `topologyClosed`, and a stale primary mean this client is done. */
 	private onMongoLost(client: MongoClient): void {
 		const cached = this.mongoClient === client;
 		const opened = this.mongoLazy?.current() === client;
@@ -306,12 +321,10 @@ export abstract class FirebaseSession<Config>
 				this.logDebug(`MongoDB connection closed: ${event.address} connId=${event.connectionId} reason=${event.reason}`);
 			});
 
+			// A checkout timeout fails only the waiting call. The client stays: on a cold start the pool is still opening
+			// connections, and a fresh client would start that from zero. A connection that is truly stalled ends at socketTimeoutMS.
 			client.on('connectionCheckOutFailed', (event) => {
 				this.logError(`MongoDB CONNECTION CHECKOUT FAILED: ${event.address} reason=${event.reason}`);
-				// Every pooled connection stayed busy past waitQueueTimeoutMS: they are stalled. A fresh client gets a fresh pool.
-				// Dropped after the driver fails the waiting call, so that call reports the timeout and not a closed client.
-				if (event.reason === 'timeout')
-					setImmediate(() => this.onMongoLost(client));
 			});
 	}
 

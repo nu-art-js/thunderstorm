@@ -3,10 +3,9 @@ import {MemKey, MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
 /**
  * Which circle code path is writing. The generic CRUD API never sets it.
  * `create`: create-circle and accept may create circles and member rows.
- * `transfer`: only transfer may change a member's role or the circle's owner.
- * `delete`: only delete-circle may delete a circles row.
+ * `delete`: only delete-circle may delete a circles row, and the member rows of the last owner.
  */
-export type CircleWriteMode = 'create' | 'transfer' | 'delete';
+export type CircleWriteMode = 'create' | 'delete';
 
 const MemKey_CircleWriteModes = new MemKey<CircleWriteMode[]>('permissions--circle-write-modes');
 

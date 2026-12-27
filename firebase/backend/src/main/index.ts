@@ -28,6 +28,7 @@ export * from './mongo/MongoCollection.js';
 export * from './mongo/MongoInterface.js';
 export * from './mongo/MongoWrapperBE.js';
 export * from './mongo/mongo-client-options.js';
+export * from './mongo/mongo-transient-rejection.js';
 export {ENV_TEST_ISOLATION_ID, qualifyTestMongoDbName} from './mongo/test-isolation.js';
 export * from './mongo/upgrade-write.js';
 
@@ -40,6 +41,7 @@ export * from './functions/ModuleBE_BaseFunction.js';
 export * from './functions/ModuleBE_ExpressFunction_Class.js';
 export * from './functions/ModuleBE_FirebaseDBListener.js';
 export * from './functions/ModuleBE_FirebaseScheduler.js';
+export * from './functions/ModuleBE_Scheduler.js';
 export * from './functions/ModuleBE_PubSubFunction.js';
 export * from './functions/ModuleBE_StorageListener.js';
 

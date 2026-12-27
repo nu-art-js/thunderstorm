@@ -21,6 +21,7 @@
   "license": "Apache-2.0",
   "author": "TacB0sS",
   "dependencies": {
+    "@nu-art/document-access-backend": "?",
     "@nu-art/saml-shared": "?",
     "@nu-art/user-account-backend": "?",
     "@nu-art/user-account-shared": "?",

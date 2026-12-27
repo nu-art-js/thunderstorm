@@ -15,13 +15,16 @@ export type Response_CircleInvitePreview = {
 	circleId: UniqueId;
 	label: string;
 	memberCount: number;
-	ownerCard?: CircleMemberCard;
+	/** The cards of the owners who have one. */
+	ownerCards: CircleMemberCard[];
 };
 
 export type Request_AcceptCircleInvite = { token: string; card?: CircleMemberCard };
 export type Response_AcceptCircleInvite = { circleId: UniqueId; memberId: UniqueId };
 
-export type Request_TransferCircle = { circleId: UniqueId; accountId: UniqueId };
+export type Request_CircleOwners = { circleId: UniqueId };
+export type Response_CircleOwners = { accountIds: UniqueId[] };
+export type Request_ChangeCircleOwner = { circleId: UniqueId; accountId: UniqueId };
 export type Request_DeleteCircle = { circleId: UniqueId };
 
 export type API_Circles = {
@@ -30,7 +33,9 @@ export type API_Circles = {
 	revokeInvite: BodyApi<void, Request_RevokeCircleInvite>;
 	invitePreview: BodyApi<Response_CircleInvitePreview, Request_CircleInviteToken>;
 	acceptInvite: BodyApi<Response_AcceptCircleInvite, Request_AcceptCircleInvite>;
-	transfer: BodyApi<void, Request_TransferCircle>;
+	listOwners: BodyApi<Response_CircleOwners, Request_CircleOwners>;
+	addOwner: BodyApi<void, Request_ChangeCircleOwner>;
+	removeOwner: BodyApi<void, Request_ChangeCircleOwner>;
 	deleteCircle: BodyApi<void, Request_DeleteCircle>;
 };
 
@@ -40,7 +45,9 @@ export const ApiDef_Circles: ApiDefResolver<API_Circles> = {
 	revokeInvite: {method: HttpMethod.POST, path: '/v1/permissions/circles/invite/revoke'},
 	invitePreview: {method: HttpMethod.POST, path: '/v1/permissions/circles/invite/preview'},
 	acceptInvite: {method: HttpMethod.POST, path: '/v1/permissions/circles/invite/accept'},
-	transfer: {method: HttpMethod.POST, path: '/v1/permissions/circles/transfer'},
+	listOwners: {method: HttpMethod.POST, path: '/v1/permissions/circles/owner/list'},
+	addOwner: {method: HttpMethod.POST, path: '/v1/permissions/circles/owner/add'},
+	removeOwner: {method: HttpMethod.POST, path: '/v1/permissions/circles/owner/remove'},
 	deleteCircle: {method: HttpMethod.POST, path: '/v1/permissions/circles/delete'},
 };
 

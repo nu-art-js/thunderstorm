@@ -13,8 +13,11 @@ export type CircleInvite = {
 	revokedAt?: number;
 };
 
-type VersionTypes_Circle = { '1.0.0': DB_Circle };
-type Versions = VersionsDeclaration<['1.0.0'], VersionTypes_Circle>;
+/** 1.0.0 also named one owner on the row. */
+type DB_Circle_V1_0_0 = DB_Circle & { ownerAccountId: UniqueId };
+
+type VersionTypes_Circle = { '1.1.0': DB_Circle; '1.0.0': DB_Circle_V1_0_0 };
+type Versions = VersionsDeclaration<['1.1.0', '1.0.0'], VersionTypes_Circle>;
 type UniqueKeys = '_id';
 type GeneratedProps = never;
 type Dependencies = {};
@@ -25,10 +28,9 @@ export type UI_Circle = DatabaseDef_Circle['uiType'];
 
 /**
  * A circle. Its access group has the same id (type `circle`, members = the members' personal groups).
- * The owner group (see circleOwnerGroupId) holds only the owner's personal group.
+ * The owner group (see circleOwnerGroupId) owns the circle: its members are the owners, and no field repeats who they are.
  */
 export type DB_Circle = DB_Object<DBKey> & {
 	label: string;
-	ownerAccountId: UniqueId;
 	invites: CircleInvite[];
 };

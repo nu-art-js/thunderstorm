@@ -27,5 +27,6 @@ export {migrateCollection} from './migrate-collection.js';
 export {ModuleBE_BaseApi_Class, createApisForDBModule, RuntimeBE_ModulesAPI} from './ModuleBE_BaseApi.js';
 export type {DBApiBEConfig, DBEntityDependencies, DBEntityDependencyError, EntityDependencyCollection, OnCollectionUpgraded} from './storm-stubs.js';
 export {getModuleBEConfig, dispatch_CollectEntityDependencies, dispatch_OnCollectionUpgraded} from './storm-stubs.js';
+export {isWriteConflict, retryOnConflict} from './retry-on-write-conflict.js';
 export {ModuleBE_CollectionActions, ModuleBE_CollectionActions_Class, collectionUpgradeFailures} from './ModuleBE_CollectionActions.js';
 export type {CollectionUpgradeGuard, CollectionUpgradeFailure} from './ModuleBE_CollectionActions.js';

@@ -3,6 +3,7 @@ import {TimeProxy} from '@nu-art/ts-common/utils/time-proxy';
 import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
 import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
 import {BaseSessionClaims, CollectSessionData, ModuleBE_AccountDB, ModuleBE_SessionDB} from '../_main.js';
+import {ModuleBE_DocumentAccess} from '@nu-art/document-access-backend';
 
 /** Matches bai-config.json files.tests.firebase.mongoPort when BAI has not injected MONGODB_EMULATOR_HOST. */
 const DEFAULT_MONGO_PORT = 27019;
@@ -100,6 +101,8 @@ export const DefaultStormTestConfig_Session = Object.freeze({
 	modules: [
 		ModuleBE_Firebase,
 		ModuleBE_SessionDB,
+		// Connects the strict stamp check, so nothing here may rely on a missing context.
+		ModuleBE_DocumentAccess,
 	],
 	config: {
 		...userAccountMongoConfig,

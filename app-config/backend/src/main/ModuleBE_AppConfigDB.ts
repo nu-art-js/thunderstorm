@@ -8,6 +8,7 @@ import {_keys, Logger, TypedMap} from '@nu-art/ts-common';
 import {HttpCodes} from '@nu-art/api-types';
 import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
 import {DatabaseDef_AppConfig, DB_AppConfig, DBDef_AppConfig, UI_AppConfig} from '@nu-art/app-config-shared';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 type InferType<T> = T extends AppConfigKey_BE<infer V> ? V : never;
 
@@ -56,7 +57,7 @@ export class ModuleBE_AppConfigDB_Class
 
 	getAppKey = async <K extends AppConfigKey_BE<any>>(appConfigKey: K, logger: Logger = this): Promise<InferType<K>> => {
 		try {
-			const items = await this.query.where({key: appConfigKey.key});
+			const items = await asCallerOrSystem(() => this.query.where({key: appConfigKey.key}));
 			const config = items[0];
 			if (config?.data !== undefined)
 				return config.data as InferType<K>;
@@ -71,7 +72,7 @@ export class ModuleBE_AppConfigDB_Class
 	setAppKey = async <K extends AppConfigKey_BE<any>>(appConfigKey: K, data: InferType<K>): Promise<DB_AppConfig> => {
 		let existing: DB_AppConfig | undefined;
 		try {
-			const items = await this.query.where({key: appConfigKey.key});
+			const items = await asCallerOrSystem(() => this.query.where({key: appConfigKey.key}));
 			existing = items[0];
 		} catch {
 			// new config
@@ -79,11 +80,11 @@ export class ModuleBE_AppConfigDB_Class
 		const toSet: UI_AppConfig = existing
 			? {...existing, data}
 			: {key: appConfigKey.key as string, data};
-		return this.set.item(toSet);
+		return asCallerOrSystem(() => this.set.item(toSet));
 	};
 
 	_deleteAppKey = async <K extends AppConfigKey_BE<any>>(appConfigKey: K): Promise<DB_AppConfig[]> => {
-		return this.delete.query({where: {key: appConfigKey.key}});
+		return asCallerOrSystem(() => this.delete.query({where: {key: appConfigKey.key}}));
 	};
 }
 

@@ -7,6 +7,7 @@
 import {ActionDeclaration} from './types.js';
 import {BadImplementationException, GraphDispatcher, Logger, type DispatchKey} from '@nu-art/ts-common';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 export interface OnProjectSetupAction {
 	__onProjectSetupAction(): Promise<void>;
@@ -38,7 +39,7 @@ const Action_SetupProject = async (logger: Logger) => {
 			throw new BadImplementationException('No project setup roots: the app must call setProjectSetupRoots(...) with its root setup action before project setup runs');
 
 		logger.logInfoBold(`SetupProject actions from: [${projectSetupRoots.join(', ')}]`);
-		await graph_ProjectSetup.dispatchFrom(projectSetupRoots);
+		await asCallerOrSystem(() => graph_ProjectSetup.dispatchFrom(projectSetupRoots));
 
 		logger.logInfo('Project Setup Completed!');
 	});

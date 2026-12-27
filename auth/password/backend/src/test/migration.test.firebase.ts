@@ -4,6 +4,7 @@ import {stormTester} from '@nu-art/storm-testalot';
 import {DefaultStormTestConfig_PasswordAuth} from './utils/helpers.js';
 import {ModuleBE_AccountDB} from '@nu-art/user-account-backend';
 import {ModuleBE_PasswordCredentialDB} from './_main.js';
+import {asSystem} from '@nu-art/document-access-backend';
 
 const StormTestConfig = {
 	...DefaultStormTestConfig_PasswordAuth,
@@ -31,7 +32,7 @@ describe('Password Auth - Migration from DB_Account to DB_PasswordCredentials', 
 
 			await (ModuleBE_PasswordCredentialDB as any).migrateFromAccounts();
 
-			const credentials = await ModuleBE_PasswordCredentialDB.query.custom({where: {accountId: account._id}, limit: 1});
+			const credentials = await asSystem(() => ModuleBE_PasswordCredentialDB.query.custom({where: {accountId: account._id}, limit: 1}));
 			expect(credentials).to.have.length(1);
 			expect(credentials[0].salt).to.equal(salt);
 			expect(credentials[0].saltedPassword).to.equal(saltedPassword);
@@ -49,7 +50,7 @@ describe('Password Auth - Migration from DB_Account to DB_PasswordCredentials', 
 
 			await (ModuleBE_PasswordCredentialDB as any).migrateFromAccounts();
 
-			const credentials = await ModuleBE_PasswordCredentialDB.query.custom({where: {accountId: account._id}, limit: 1});
+			const credentials = await asSystem(() => ModuleBE_PasswordCredentialDB.query.custom({where: {accountId: account._id}, limit: 1}));
 			expect(credentials).to.have.length(1);
 			expect(credentials[0]._newPasswordRequired).to.equal(true);
 		});
@@ -82,7 +83,7 @@ describe('Password Auth - Migration from DB_Account to DB_PasswordCredentials', 
 
 			await (ModuleBE_PasswordCredentialDB as any).migrateFromAccounts();
 
-			const credentials = await ModuleBE_PasswordCredentialDB.query.custom({where: {accountId: svcAccount._id}, limit: 1});
+			const credentials = await asSystem(() => ModuleBE_PasswordCredentialDB.query.custom({where: {accountId: svcAccount._id}, limit: 1}));
 			expect(credentials).to.have.length(0);
 		});
 	});
@@ -98,7 +99,7 @@ describe('Password Auth - Migration from DB_Account to DB_PasswordCredentials', 
 			await (ModuleBE_PasswordCredentialDB as any).migrateFromAccounts();
 			await (ModuleBE_PasswordCredentialDB as any).migrateFromAccounts();
 
-			const credentials = await ModuleBE_PasswordCredentialDB.query.custom({where: {accountId: account._id}, limit: 1});
+			const credentials = await asSystem(() => ModuleBE_PasswordCredentialDB.query.custom({where: {accountId: account._id}, limit: 1}));
 			expect(credentials).to.have.length(1);
 		});
 	});
@@ -109,7 +110,7 @@ describe('Password Auth - Migration from DB_Account to DB_PasswordCredentials', 
 
 			await (ModuleBE_PasswordCredentialDB as any).migrateFromAccounts();
 
-			const allCredentials = await ModuleBE_PasswordCredentialDB.query.custom({where: {}});
+			const allCredentials = await asSystem(() => ModuleBE_PasswordCredentialDB.query.custom({where: {}}));
 			expect(allCredentials).to.have.length(0);
 		});
 	});
@@ -129,7 +130,7 @@ describe('Password Auth - Migration from DB_Account to DB_PasswordCredentials', 
 
 			await (ModuleBE_PasswordCredentialDB as any).migrateFromAccounts();
 
-			const allCredentials = await ModuleBE_PasswordCredentialDB.query.custom({where: {}});
+			const allCredentials = await asSystem(() => ModuleBE_PasswordCredentialDB.query.custom({where: {}}));
 			expect(allCredentials).to.have.length(3);
 		});
 	});

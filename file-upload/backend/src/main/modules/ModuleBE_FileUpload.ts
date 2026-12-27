@@ -6,7 +6,6 @@ import {
 	Hour,
 	ImplementationMissingException,
 	MB,
-	Minute,
 	ThisShouldNotHappenException,
 	TypedMap,
 	mimeMediaType,
@@ -29,6 +28,7 @@ import {
 } from '@nu-art/file-upload-shared';
 import {fileTypeFromBuffer} from 'file-type';
 import {StorageAdapter_GCS} from './StorageAdapter_GCS.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 
 type FileUploadConfig = {
@@ -95,13 +95,8 @@ export class ModuleBE_FileUpload_Class
 	}
 
 	async resolveReadSignedUrl(asset: DB_Asset): Promise<string> {
-		if (asset.signedUrl && asset.signedUrl.validUntil > currentTimeMillis())
-			return asset.signedUrl.url;
-
-		const url = await this.storageAdapter.getReadSignedUrl(asset.path, Day);
-		asset.signedUrl = {url, validUntil: currentTimeMillis() + Day - Minute};
-		await this.set.item(asset);
-		return url;
+		// Not kept on the asset: whoever may only read it could not store it there.
+		return this.storageAdapter.getReadSignedUrl(asset.path, Day);
 	}
 
 	private _requestUpload = async (files: UploadRequest[]): Promise<PendingUpload[]> => {
@@ -194,10 +189,11 @@ export class ModuleBE_FileUpload_Class
 
 		if (asset.md5Hash) {
 			// Content identity is global. Caller ACL must not hide an existing blob.
-			const [existing] = await this.query.unManipulatedQuery({
+			const identical = await this.query.unManipulatedQuery({
 				where: {md5Hash: asset.md5Hash, status: AssetStatus.Validated} as any,
-				limit: 1,
+				...validationConfig.canReuse ? {} : {limit: 1},
 			});
+			const existing = identical.find(candidate => validationConfig.canReuse?.(candidate, asset) ?? true);
 			if (existing && existing._id !== asset._id) {
 				for (const handler of this.assetReuseHandlers)
 					await handler(existing, asset);
@@ -235,6 +231,10 @@ export class ModuleBE_FileUpload_Class
 	};
 
 	async cleanupStaleAssets(maxAgeMs: number = Hour) {
+		await asCallerOrSystem(() => this.deleteStaleAssets(maxAgeMs));
+	}
+
+	private async deleteStaleAssets(maxAgeMs: number) {
 		const cutoff = currentTimeMillis() - maxAgeMs;
 		const staleAssets = await this.query.custom({where: {status: AssetStatus.Pending, __created: {$lt: cutoff}} as any});
 

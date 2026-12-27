@@ -24,6 +24,7 @@
     "**/*"
   ],
   "dependencies": {
+    "@nu-art/document-access-backend": "?",
     "@nu-art/ts-short-url-shared": "?",
     "@nu-art/firebase-backend": "?",
     "@nu-art/firebase-shared": "?",

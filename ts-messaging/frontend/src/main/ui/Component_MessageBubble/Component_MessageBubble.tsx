@@ -20,6 +20,7 @@ type Props = {
 	onToggleReaction?: (messageId: string, emoji: string, viewerSelected: boolean) => void | Promise<void>;
 	quickReactionEmojis?: string[];
 	onReplyClick?: (messageId: string) => void;
+	onOpenAttachment?: (assetId: string) => void | Promise<void>;
 	resolveSenderLabel?: ResolveSenderLabel;
 	viewerAccountId?: UniqueId;
 	body?: ReactNode;
@@ -31,6 +32,7 @@ type State = {
 	onToggleReaction?: Props['onToggleReaction'];
 	quickReactionEmojis?: string[];
 	onReplyClick?: Props['onReplyClick'];
+	onOpenAttachment?: Props['onOpenAttachment'];
 	resolveSenderLabel?: ResolveSenderLabel;
 	viewerAccountId?: UniqueId;
 	body?: ReactNode;
@@ -55,6 +57,7 @@ export class Component_MessageBubble
 		state.onToggleReaction = nextProps.onToggleReaction;
 		state.quickReactionEmojis = nextProps.quickReactionEmojis;
 		state.onReplyClick = nextProps.onReplyClick;
+		state.onOpenAttachment = nextProps.onOpenAttachment;
 		state.resolveSenderLabel = nextProps.resolveSenderLabel;
 		state.viewerAccountId = nextProps.viewerAccountId;
 		state.body = nextProps.body;
@@ -259,7 +262,16 @@ export class Component_MessageBubble
 					{message.attachments && message.attachments.length > 0 && (
 						<div className="ts-messaging__bubble__attachments">
 							{message.attachments.map(ref => (
-								<span key={ref.assetId} className="ts-messaging__bubble__attachment">{ref.assetId}</span>
+								<button
+									key={ref.assetId}
+									type="button"
+									className="ts-messaging__bubble__attachment"
+									aria-label="Open file"
+									title="Open file"
+									onClick={() => void this.state.onOpenAttachment?.(ref.assetId)}
+								>
+									File
+								</button>
 							))}
 						</div>
 					)}

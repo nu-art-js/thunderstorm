@@ -230,14 +230,19 @@ function nodeTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeCon
 }
 
 function mochaTestCommand(files: string[], runtimeContext: ProjectUnit_RuntimeContext): string {
-	const command = resolve(runtimeContext.parentUnit.config.fullPath, 'node_modules/.bin/ts-mocha');
+	const root = runtimeContext.parentUnit.config.fullPath;
+	const command = resolve(root, 'node_modules/.bin/ts-mocha');
+	const tsc = resolve(root, 'node_modules/.bin/tsc');
 	const testCases = runtimeContext.runtimeParams.testCases;
 	const cli_testFiles = ` ${files.join(' ')}`;
 	const cli_testCases = testCases ? ` --grep '${testCases.join('|')}'` : '';
 	const cli_watchFiles = files.map(file => `-watch-files ${file}`).join(' ');
 	const debugPort = runtimeContext.runtimeParams.testDebugPort;
 	const cli_debug = debugPort ? ` --inspect=${debugPort} -w ${cli_watchFiles}` : '';
-	return `${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
+	// Compile typechecks src/main only. Check the test project once, then let Mocha
+	// load with transpile-only. ts-node/esm otherwise typechecks on every import.
+	const typecheck = `${tsc} --pretty false --noEmit -p src/test/${CONST_TS_CONFIG}`;
+	return `${typecheck} && export TS_NODE_TRANSPILE_ONLY=1 && ${CONST_ESM_PREFIX} && ${command} -p src/test/${CONST_TS_CONFIG} --timeout 0 ${cli_debug}${cli_testFiles}${cli_testCases}`;
 }
 
 async function splitTestFiles(config: Unit_TypescriptLib_Config, runtimeContext: ProjectUnit_RuntimeContext, testType: TestType): Promise<{

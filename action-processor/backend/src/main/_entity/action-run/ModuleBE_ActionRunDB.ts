@@ -10,6 +10,7 @@ import {BadImplementationException} from '@nu-art/ts-common';
 import {actionRunIsLive, DBDef_ActionRun, type DB_ActionRun, type DatabaseDef_ActionRun} from '@nu-art/action-processor-shared';
 import {bindActionRunPersistence, type ActionRunPatch} from '../../action-run-store.js';
 import {assertActionRunServerWrite, withActionRunServerWrite} from '../../action-run-server-write.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 /** The `$set` / `$unset` write. A stop matches only while `onlyWhenStatus` still holds. */
 export async function writeActionRunPatch(collection: MongoCollection<DatabaseDef_ActionRun>, id: string, patch: ActionRunPatch): Promise<DB_ActionRun> {
@@ -75,14 +76,14 @@ export class ModuleBE_ActionRunDB_Class
 	init() {
 		super.init();
 		bindActionRunPersistence({
-			insert: async (item) => withActionRunServerWrite(() => this.create.item(item)),
-			patch: async (id, patch) => writeActionRunPatch(this.collection, id, patch),
-			get: async (id) => this.query.unique(id as DB_ActionRun['_id']),
+			insert: async (item) => asCallerOrSystem(() => withActionRunServerWrite(() => this.create.item(item))),
+			patch: async (id, patch) => asCallerOrSystem(() => writeActionRunPatch(this.collection, id, patch)),
+			get: async (id) => asCallerOrSystem(() => this.query.unique(id as DB_ActionRun['_id'])),
 			latest: async (actionKey) => {
-				const rows = await this.query.where({actionKey});
+				const rows = await asCallerOrSystem(() => this.query.where({actionKey}));
 				return rows.sort((a, b) => b.startedAt - a.startedAt)[0];
 			},
-			active: () => settleOpenActionRuns(this.collection),
+			active: () => asCallerOrSystem(() => settleOpenActionRuns(this.collection)),
 		});
 	}
 

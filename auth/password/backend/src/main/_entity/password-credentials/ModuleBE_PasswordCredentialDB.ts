@@ -4,7 +4,7 @@ import {OnDispatch} from '@nu-art/ts-common';
 import {DispatchKey_AccountPasswordCredentials, graph_OnAccountDeleted, ModuleBE_AccountDB, type OnAccountDeleted} from '@nu-art/user-account-backend';
 import {DB_Account} from '@nu-art/user-account-shared';
 import {GroupId_BootstrapServiceAccount, ModuleBE_Permissions, ServiceAccountId_Bootstrap} from '@nu-art/permissions-backend';
-import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
+import {asCallerOrSystem, asSystem} from '@nu-art/document-access-backend';
 
 type LegacyPasswordFields = {
 	salt?: string;
@@ -23,7 +23,7 @@ export class ModuleBE_PasswordCredentialDB_Class
 	async init() {
 		super.init();
 		ModuleBE_Permissions.setAccessContextResolver(this, item => this.accessForAccount(item.accountId));
-		await new MemStorage().init(() => this.migrateFromAccounts());
+		await this.migrateFromAccounts();
 	}
 
 	/**
@@ -47,7 +47,7 @@ export class ModuleBE_PasswordCredentialDB_Class
 	}
 
 	async queryByAccountId(accountId: DB_Account['_id']): Promise<DB_PasswordCredentials | undefined> {
-		const read = async () => (await this.query.custom({where: {accountId}, limit: 1}))[0];
+		const read = async () => (await asCallerOrSystem(() => this.query.custom({where: {accountId}, limit: 1})))[0];
 		const visible = await read();
 		if (visible)
 			return visible;
@@ -75,7 +75,12 @@ export class ModuleBE_PasswordCredentialDB_Class
 			await this.delete.unique(credential._id);
 	}
 
+	/** Start-up work: no person is signed in, and it reads every account. */
 	private async migrateFromAccounts() {
+		await asSystem(() => this.moveLegacyPasswords());
+	}
+
+	private async moveLegacyPasswords() {
 		const allAccounts = await ModuleBE_AccountDB.query.custom({where: {}});
 		const accountsWithPassword = allAccounts.filter(account => {
 			const raw = account as DB_Account & LegacyPasswordFields;

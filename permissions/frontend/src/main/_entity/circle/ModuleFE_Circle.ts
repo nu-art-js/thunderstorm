@@ -2,7 +2,7 @@ import {buildConfigFromDBDef, ModuleFE_BaseApi} from '@nu-art/db-api-frontend';
 import {ApiCallerEventType, CrudApiDef} from '@nu-art/db-api-shared';
 import {ApiCaller} from '@nu-art/http-client';
 import {ThunderDispatcher} from '@nu-art/thunder-core';
-import {API_Circles, API_DocumentShare, ApiDef_Circles, ApiDef_DocumentShare, DatabaseDef_Circle, DBDef_Circle} from '@nu-art/permissions-shared';
+import {API_Circles, API_DocumentShare, ApiDef_Circles, ApiDef_DocumentShare, DatabaseDef_Circle, DBDef_Circle, upgradeCircle_V1_0_0} from '@nu-art/permissions-shared';
 
 export interface OnCircleUpdated {
 	__onCircleUpdated: (...params: ApiCallerEventType<DatabaseDef_Circle['dbType']>) => void;
@@ -20,6 +20,7 @@ export class ModuleFE_Circle_Class
 			crudApiDef: CrudApiDef<DatabaseDef_Circle>(DBDef_Circle.dbKey),
 			dispatcher: (...args) => dispatch_onCircleChanged.dispatchAll(...args),
 		});
+		this.registerVersionUpgradeProcessor('1.0.0', upgradeCircle_V1_0_0);
 	}
 
 	@ApiCaller(ApiDef_Circles.createCircle)
@@ -46,8 +47,17 @@ export class ModuleFE_Circle_Class
 		return undefined as unknown as API_Circles['acceptInvite']['Response'];
 	}
 
-	@ApiCaller(ApiDef_Circles.transfer)
-	async transfer(_body: API_Circles['transfer']['Body']): Promise<void> {
+	@ApiCaller(ApiDef_Circles.listOwners)
+	async listOwners(_body: API_Circles['listOwners']['Body']): Promise<API_Circles['listOwners']['Response']> {
+		return undefined as unknown as API_Circles['listOwners']['Response'];
+	}
+
+	@ApiCaller(ApiDef_Circles.addOwner)
+	async addOwner(_body: API_Circles['addOwner']['Body']): Promise<void> {
+	}
+
+	@ApiCaller(ApiDef_Circles.removeOwner)
+	async removeOwner(_body: API_Circles['removeOwner']['Body']): Promise<void> {
 	}
 
 	@ApiCaller(ApiDef_Circles.deleteCircle)

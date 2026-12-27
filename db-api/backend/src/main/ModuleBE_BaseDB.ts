@@ -23,15 +23,12 @@ import {FirestoreQuery} from '@nu-art/firebase-shared';
 import {
 	_keys,
 	ApiException,
-	asArray,
 	BadImplementationException,
 	batchActionParallel,
 	dbObjectToId,
-	DotNotation,
 	filterDuplicates,
 	filterInstances,
 	filterKeys,
-	getDotNotatedValue,
 	merge,
 	Module, RuntimeModules, TS_Object,
 	UniqueId
@@ -80,6 +77,32 @@ export type CollectionUpgradeReport = {
 	written: number;
 	invalid: UpgradeInvalidRow[];
 	changed: string[];
+};
+
+/**
+ * Values a dependency field holds.
+ * A path walks objects and every element of an array, so `attachments.assetId` reads each attachment.
+ * Example: `{attachments: [{assetId: 'a'}]}` at `attachments.assetId` is `['a']`.
+ */
+export const dependencyFieldValues = (node: unknown, field: string): unknown[] => {
+	const walk = (current: unknown, parts: string[]): unknown[] => {
+		if (current == null)
+			return [];
+
+		if (Array.isArray(current))
+			return current.flatMap(item => walk(item, parts));
+
+		if (!parts.length)
+			return [current];
+
+		if (typeof current !== 'object')
+			return [];
+
+		const [head, ...rest] = parts;
+		return walk((current as Record<string, unknown>)[head], rest);
+	};
+
+	return walk(node, field.split('.'));
 };
 
 /**
@@ -203,8 +226,7 @@ export abstract class ModuleBE_BaseDB<DatabaseProto extends DB_Prototype, Config
 		return itemIds.reduce((acc, itemId) => {
 			const conflictingItems = conflictItems.filter(item => {
 				for (const field of conflictFields) {
-					const value = getDotNotatedValue(field as DotNotation<DatabaseProto['dbType']>, item);
-					if (asArray(value).includes(itemId))
+					if (dependencyFieldValues(item, field).includes(itemId))
 						return true;
 				}
 				return false;

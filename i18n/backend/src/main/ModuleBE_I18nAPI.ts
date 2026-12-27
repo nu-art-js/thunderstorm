@@ -4,6 +4,7 @@ import {ApiHandler} from '@nu-art/http-server';
 import {Module} from '@nu-art/ts-common';
 import {ModuleBE_I18nDefaults} from './ModuleBE_I18nDefaults.js';
 import {ModuleBE_LocaleDB} from './_entity/locale/ModuleBE_LocaleDB.js';
+import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 /**
  * Serves the RTDB defaults catalog of a known locale to frontends.
@@ -25,7 +26,7 @@ export class ModuleBE_I18nAPI_Class
 	}
 
 	protected async findLocale(code: I18nLocaleCode): Promise<DB_Locale | undefined> {
-		return (await ModuleBE_LocaleDB.query.custom({where: {code}}))[0];
+		return (await asCallerOrSystem(() => ModuleBE_LocaleDB.query.custom({where: {code}})))[0];
 	}
 
 	protected readCatalog(code: string): Promise<I18N_LocaleCatalog> {

@@ -9,7 +9,8 @@ import {once} from 'node:events';
 import {createServer, type Server, type Socket} from 'node:net';
 import {BSON, type MongoClient} from 'mongodb';
 import {FirebaseSession} from '../main/auth/firebase-session.js';
-import {mongoClientOptions, MongoTimeoutDefaults} from '../main/mongo/mongo-client-options.js';
+import {MongoMinPoolSizeDefault, mongoClientOptions, MongoTimeoutDefaults} from '../main/mongo/mongo-client-options.js';
+import {handleUnhandledRejection, installTransientMongoRejectionGuard, isTransientMongoError, TransientMongoErrorNames} from '../main/mongo/mongo-transient-rejection.js';
 
 const OP_REPLY = 1;
 const OP_QUERY = 2004;
@@ -32,6 +33,11 @@ class StalledMongo {
 	async start() {
 		await new Promise<void>(resolve => this.server.listen(0, '127.0.0.1', resolve));
 		this.port = (this.server.address() as {port: number}).port;
+	}
+
+	/** Sockets the client holds open to this server: the monitor plus every pooled connection. */
+	openSockets() {
+		return this.sockets.size;
 	}
 
 	async stop() {
@@ -187,6 +193,44 @@ describe('Mongo client — a stalled server', () => {
 		expect(fromUrl.serverSelectionTimeoutMS).to.equal(MongoTimeoutDefaults.serverSelectionTimeoutMS);
 	});
 
+	it('keeps minPoolSize connections open, unless the URL sizes the pool itself', () => {
+		expect(mongoClientOptions('mongodb://h/db').minPoolSize).to.equal(MongoMinPoolSizeDefault);
+		expect(mongoClientOptions('mongodb://h/db?maxPoolSize=1').minPoolSize).to.equal(undefined);
+		expect(mongoClientOptions('mongodb://h/db?minpoolsize=2').minPoolSize).to.equal(undefined);
+	});
+
+	it('takes timeouts and minPoolSize from the config over the defaults, and the URL over the config', () => {
+		const fromConfig = mongoClientOptions('mongodb://h/db', {serverSelectionTimeoutMS: 45_000, minPoolSize: 3});
+		expect(fromConfig.serverSelectionTimeoutMS).to.equal(45_000);
+		expect(fromConfig.minPoolSize).to.equal(3);
+		expect(fromConfig.waitQueueTimeoutMS).to.equal(MongoTimeoutDefaults.waitQueueTimeoutMS);
+
+		const urlWins = mongoClientOptions('mongodb://h/db?serverSelectionTimeoutMS=5000&maxPoolSize=2', {serverSelectionTimeoutMS: 45_000, minPoolSize: 3});
+		expect(urlWins.serverSelectionTimeoutMS).to.equal(undefined, 'the driver reads it from the URL');
+		expect(urlWins.minPoolSize).to.equal(undefined, 'the URL sizes the pool');
+	});
+
+	it('refuses a config field it does not know, and a value that is not a whole number of at least 0', () => {
+		expect(() => mongoClientOptions('mongodb://h/db', {minPoolSise: 3} as never)).to.throw('Invalid mongo.client config — minPoolSise: unknown setting');
+		expect(() => mongoClientOptions('mongodb://h/db', {socketTimeoutMS: '60000'} as never))
+			.to.throw('Invalid mongo.client config — socketTimeoutMS: must be a whole number of at least 0, got "60000"');
+		expect(() => mongoClientOptions('mongodb://h/db', {minPoolSize: -1})).to.throw('minPoolSize: must be a whole number of at least 0, got -1');
+	});
+
+	it('does not connect when the client is created, and fills the pool to minPoolSize on the first call', async () => {
+		const client = await sessionOn('socketTimeoutMS=500').getMongoClient();
+		await new Promise(resolve => setTimeout(resolve, 100));
+		expect(mongo.openSockets()).to.equal(0, 'no client.connect(): its checkout under waitQueueTimeoutMS closes the topology on a cold start');
+
+		const firstCall = findOne(client).catch((error: Error) => error);
+		const deadline = Date.now() + 3_000;
+		while (mongo.openSockets() <= MongoMinPoolSizeDefault && Date.now() < deadline)
+			await new Promise(resolve => setTimeout(resolve, 20));
+
+		expect(mongo.openSockets()).to.be.greaterThan(MongoMinPoolSizeDefault, 'the monitor plus minPoolSize pooled connections');
+		await firstCall;
+	});
+
 	it('fails a call whose reply never comes within socketTimeoutMS', async () => {
 		const client = await sessionOn('socketTimeoutMS=500').getMongoClient();
 
@@ -196,9 +240,9 @@ describe('Mongo client — a stalled server', () => {
 		expect(ms).to.be.lessThan(3_000);
 	});
 
-	it('fails a call that waits for a stalled pool within waitQueueTimeoutMS, and the next call opens a new client', async () => {
-		const stalled = sessionOn('maxPoolSize=1&waitQueueTimeoutMS=300&socketTimeoutMS=10000');
-		const first = await stalled.getMongoClient();
+	it('fails a call that waits for a busy pool within waitQueueTimeoutMS, and keeps the client', async () => {
+		const busy = sessionOn('maxPoolSize=1&waitQueueTimeoutMS=300&socketTimeoutMS=1500');
+		const first = await busy.getMongoClient();
 		const checkedOut = once(first, 'connectionCheckedOut');
 		const holdsTheOnlyConnection = findOne(first).catch((error: Error) => error);
 		await checkedOut;
@@ -208,8 +252,40 @@ describe('Mongo client — a stalled server', () => {
 		expect(ms).to.be.lessThan(3_000);
 
 		await new Promise(resolve => setImmediate(resolve));
-		const next = await stalled.getMongoClient();
-		expect(next).to.not.equal(first);
-		expect(await holdsTheOnlyConnection).to.be.instanceOf(Error, 'the stalled call ends when its client is dropped');
+		expect(await busy.getMongoClient()).to.equal(first, 'a checkout timeout does not replace the client');
+		const held = await holdsTheOnlyConnection;
+		expect(held).to.be.instanceOf(Error);
+		expect((held as Error).name).to.equal('MongoNetworkTimeoutError', 'the call on the stalled connection ends at socketTimeoutMS');
+	});
+});
+
+describe('Mongo — an unhandled transient rejection', () => {
+	const named = (name: string) => Object.assign(new Error(name), {name});
+
+	it('treats a Mongo timeout as transient and anything else as not', () => {
+		for (const name of TransientMongoErrorNames)
+			expect(isTransientMongoError(named(name)), name).to.equal(true);
+
+		expect(isTransientMongoError(named('MongoServerError'))).to.equal(false);
+		expect(isTransientMongoError(new TypeError('x'))).to.equal(false);
+		expect(isTransientMongoError('MongoWaitQueueTimeoutError')).to.equal(false);
+	});
+
+	it('logs an unhandled Mongo timeout, and throws any other reason', () => {
+		const logged: string[] = [];
+		handleUnhandledRejection(named('MongoWaitQueueTimeoutError'), message => logged.push(message));
+		expect(logged).to.have.length(1);
+		expect(logged[0]).to.include('MongoWaitQueueTimeoutError');
+
+		const other = new TypeError('broken');
+		expect(() => handleUnhandledRejection(other, message => logged.push(message))).to.throw(other);
+		expect(logged).to.have.length(1);
+	});
+
+	it('installs the guard once, when the first client is created', () => {
+		const before = process.listenerCount('unhandledRejection');
+		installTransientMongoRejectionGuard(() => undefined);
+		installTransientMongoRejectionGuard(() => undefined);
+		expect(process.listenerCount('unhandledRejection')).to.equal(before, 'the earlier tests created a client, which installed it');
 	});
 });

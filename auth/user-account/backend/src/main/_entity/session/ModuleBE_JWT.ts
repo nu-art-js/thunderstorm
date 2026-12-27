@@ -1,3 +1,4 @@
+import {ModuleBE_Scheduler} from '@nu-art/firebase-backend';
 import {SecretKey} from '@nu-art/google-services-backend/modules/ModuleBE_SecretManager';
 import {
 	currentTimeMillis,
@@ -26,8 +27,8 @@ type HandlerConfig = {
 export const SecretRereadIntervalMs = Minute;
 
 type Config = {
-	rotationCheckInterval: number
 	default: HandlerConfig
+	scheduleInterval: number
 }
 
 export class JWT_Handler<T extends RecursiveObjectOfPrimitives>
@@ -151,12 +152,11 @@ export class ModuleBE_JWT_Class
 	extends Module<Config> {
 
 	private readonly handlers: JWT_Handler<any>[] = [];
-	private rotationTimer?: ReturnType<typeof setInterval>;
 
 	constructor() {
 		super();
 		this.setDefaultConfig({
-			rotationCheckInterval: Hour,
+			scheduleInterval: Hour,
 			default: {
 				ttlInMs: Hour,
 				rotationIntervalInMs: Day,
@@ -165,20 +165,12 @@ export class ModuleBE_JWT_Class
 		});
 	}
 
-	/**
-	 * Checks every {@link Config.rotationCheckInterval} whether a secret is due for rotation.
-	 * The timer does not keep the process alive, so scripts and tests still exit.
-	 */
-	init() {
-		this.stopRotation();
-		this.rotationTimer = setInterval(this.rotateSecrets, this.config.rotationCheckInterval);
-		this.rotationTimer.unref();
+	protected init() {
+		super.init();
+		ModuleBE_Scheduler.subscribe(this, this.rotateSecrets);
 	}
 
-	stopRotation() {
-		clearInterval(this.rotationTimer);
-		this.rotationTimer = undefined;
-	}
+	scheduleIntervalMs = () => this.config.scheduleInterval;
 
 	jwtHandler<T extends RecursiveObjectOfPrimitives>(jwtConfig: Partial<HandlerConfig> & { label: string, secretKey: string, projectId?: string }) {
 		const jwtHandler = new JWT_Handler<T>(merge(this.config.default, jwtConfig));
@@ -186,7 +178,7 @@ export class ModuleBE_JWT_Class
 		return jwtHandler;
 	}
 
-	/** Runs on a timer that nobody awaits, so a failure is logged here and never rejects. */
+	/** One scheduler run rotates each signer. A failed read leaves that signer's current secrets in use. */
 	rotateSecrets = async () => {
 		const handlers = filterDuplicates(this.handlers, handler => `${handler.secret.secret.projectId}/${handler.secret.secret.key}`);
 		await Promise.all(handlers.map(async handler => {

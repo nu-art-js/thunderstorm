@@ -32,6 +32,28 @@ describe('HttpServer - addRoute', () => {
 		expect(routeArgs[2]).to.equal('/api');
 	});
 
+	it('reads the frontend and api origins and drops a trailing slash', () => {
+		const server = new HttpServer({
+			tag: 'test',
+			baseUrl: '',
+			frontendOrigin: 'https://beamz.dev/',
+			apiOrigin: 'https://api.beamz.dev/',
+			cors: {headers: [], responseHeaders: []},
+		});
+		expect(server.getFrontendOrigin()).to.equal('https://beamz.dev');
+		expect(server.getApiOrigin()).to.equal('https://api.beamz.dev');
+		expect(new HttpServer({
+			tag: 'test',
+			baseUrl: '/api',
+			cors: {headers: [], responseHeaders: []},
+		}).getFrontendOrigin()).to.equal('');
+		expect(new HttpServer({
+			tag: 'test',
+			baseUrl: '/api',
+			cors: {headers: [], responseHeaders: []},
+		}).getApiOrigin()).to.equal('');
+	});
+
 	it('addRoute throws when same path is registered twice', () => {
 		const server = new HttpServer({
 			tag: 'test',
