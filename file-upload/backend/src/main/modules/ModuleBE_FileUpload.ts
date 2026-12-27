@@ -6,7 +6,6 @@ import {
 	Hour,
 	ImplementationMissingException,
 	MB,
-	Minute,
 	ThisShouldNotHappenException,
 	TypedMap,
 	mimeMediaType,
@@ -96,13 +95,8 @@ export class ModuleBE_FileUpload_Class
 	}
 
 	async resolveReadSignedUrl(asset: DB_Asset): Promise<string> {
-		if (asset.signedUrl && asset.signedUrl.validUntil > currentTimeMillis())
-			return asset.signedUrl.url;
-
-		const url = await this.storageAdapter.getReadSignedUrl(asset.path, Day);
-		asset.signedUrl = {url, validUntil: currentTimeMillis() + Day - Minute};
-		await this.set.item(asset);
-		return url;
+		// Not kept on the asset: whoever may only read it could not store it there.
+		return this.storageAdapter.getReadSignedUrl(asset.path, Day);
 	}
 
 	private _requestUpload = async (files: UploadRequest[]): Promise<PendingUpload[]> => {

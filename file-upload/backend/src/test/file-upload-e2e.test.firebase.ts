@@ -388,6 +388,8 @@ describe('File Upload — E2E', function () {
 
 			expect(result.signedUrl).to.be.a('string');
 			expect(result.signedUrl).to.include(pending.asset.path);
+			// Someone who may only read the asset gets an address too.
+			expect((await ModuleBE_FileUpload.query.uniqueAssert(pending.asset._id)).signedUrl).to.equal(undefined);
 		}));
 	});
 
