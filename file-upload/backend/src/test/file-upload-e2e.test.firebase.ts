@@ -21,6 +21,7 @@ const emulatorConfig = {
 const ValidatorKey_Image = 'test-image';
 const ValidatorKey_Document = 'test-document';
 const ValidatorKey_Custom = 'test-custom';
+const ValidatorKey_PerTenant = 'test-per-tenant';
 
 const reuseLog: {existingId: string; pendingId: string}[] = [];
 
@@ -34,6 +35,10 @@ const registerTestValidators = () => {
 		allowedMimeTypes: ['text/plain', 'application/pdf'],
 		minSize: 10,
 		maxSize: 1 * MB,
+	});
+
+	ModuleBE_FileUpload.registerValidator(ValidatorKey_PerTenant, {
+		canReuse: (existing, pending) => existing.metadata?.tenantId === pending.metadata?.tenantId,
 	});
 
 	ModuleBE_FileUpload.registerValidator(ValidatorKey_Custom, {
@@ -144,6 +149,26 @@ describe('File Upload — E2E', function () {
 			expect(reuseLog).to.deep.equal([{existingId: first.asset._id, pendingId: secondPending.asset._id}]);
 			expect(await storageAdapter.fileExists(secondPending.asset.path)).to.equal(false);
 			expect(await storageAdapter.fileExists(first.asset.path)).to.equal(true);
+		}));
+
+		it('keeps identical files apart when the validator says they cannot be reused', () => inMemStorage(async () => {
+			const uploadFor = async (tenantId: string) => {
+				const [pending] = await ModuleBE_FileUpload.requestUpload([{
+					name: 'logo.png',
+					mimeType: 'image/png',
+					key: ValidatorKey_PerTenant,
+					metadata: {tenantId},
+				}]);
+				simulateUploadToStorage(pending.asset, Buffer.from('one-logo'));
+				return (await ModuleBE_FileUpload.confirmUpload({_id: pending.asset._id})).asset;
+			};
+			const first = await uploadFor('one');
+			const second = await uploadFor('two');
+			const again = await uploadFor('two');
+
+			expect(second._id).to.not.equal(first._id);
+			expect(second.metadata?.tenantId).to.equal('two');
+			expect(again._id).to.equal(second._id);
 		}));
 	});
 

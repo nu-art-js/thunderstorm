@@ -195,10 +195,11 @@ export class ModuleBE_FileUpload_Class
 
 		if (asset.md5Hash) {
 			// Content identity is global. Caller ACL must not hide an existing blob.
-			const [existing] = await this.query.unManipulatedQuery({
+			const identical = await this.query.unManipulatedQuery({
 				where: {md5Hash: asset.md5Hash, status: AssetStatus.Validated} as any,
-				limit: 1,
+				...validationConfig.canReuse ? {} : {limit: 1},
 			});
+			const existing = identical.find(candidate => validationConfig.canReuse?.(candidate, asset) ?? true);
 			if (existing && existing._id !== asset._id) {
 				for (const handler of this.assetReuseHandlers)
 					await handler(existing, asset);
