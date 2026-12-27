@@ -1,5 +1,5 @@
 import {expect} from 'chai';
-import {mongoAtlasLocalContainerPort, mongoAtlasLocalImage, mongoEmuContainerBaseName, mongoEmuContainerName, mongoReplicaSetEnsureEval, mongoTestContainerNoFile, mongoTestContainerReadySeconds, mongoTestContainerRunCommand, mongoTestReplicaSetCommand} from '../../main/units/implementations/firebase/mongo-emulator.js';
+import {mongoAtlasLocalContainerPort, mongoAtlasLocalHealthCheck, mongoAtlasLocalImage, mongoEmuContainerBaseName, mongoEmuContainerName, mongoReplicaSetEnsureEval, mongoTestContainerNoFile, mongoTestContainerReadySeconds, mongoTestContainerRunCommand, mongoTestReplicaSetCommand} from '../../main/units/implementations/firebase/mongo-emulator.js';
 
 
 describe('mongo emulator naming', () => {
@@ -44,5 +44,12 @@ describe('mongoTestReplicaSetCommand', () => {
 		expect(command).to.include('mongo-test--app-knowledge-tree-backend');
 		expect(command).to.include(`mongosh --port ${mongoAtlasLocalContainerPort}`);
 		expect(command).to.include('sleep(2)');
+	});
+
+	it('waits for the health check of the image before it asks for a primary', () => {
+		const command = mongoTestReplicaSetCommand('mongo-test--app-knowledge-tree-backend', 27019);
+		const healthCheck = command.indexOf(`until docker exec 'mongo-test--app-knowledge-tree-backend' ${mongoAtlasLocalHealthCheck} >/dev/null 2>&1;`);
+		expect(healthCheck).to.be.greaterThan(-1);
+		expect(command.indexOf('mongosh')).to.be.greaterThan(healthCheck);
 	});
 });

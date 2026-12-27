@@ -30,7 +30,14 @@ export const mongoTestContainerNoFile = 64000;
 export const mongoAtlasLocalImage = 'mongodb/mongodb-atlas-local';
 export const mongoAtlasLocalContainerPort = 27017;
 
-/** How long the host waits for mongosh inside the Atlas local container. */
+/**
+ * The image's own health check. While it sets itself up, the image stops and starts mongod twice.
+ * A mongosh that answers before that is over belongs to a mongod about to stop, and a test then fails
+ * with "interrupted at shutdown". This check passes only after the last start.
+ */
+export const mongoAtlasLocalHealthCheck = '/usr/local/bin/runner healthcheck';
+
+/** How long the host waits until the Atlas local container finished its own setup. */
 export const mongoTestContainerReadySeconds = 120;
 
 /** Detached Atlas local Mongo. The nofile limit is on the container, not the host. */
@@ -39,7 +46,7 @@ export const mongoTestContainerRunCommand = (containerName: string, port: number
 
 /**
  * One shell line. Commando backgrounds the command with `&`, and `&` applies to the last line only.
- * Poll every 2s. At the deadline, print the container log and fail. Then wait for a primary.
+ * Poll the health check every 2s. At the deadline, print the container log and fail. Then wait for a primary.
  * mongosh uses the container listen port. The published host port stays on the client URL.
  */
 export const mongoTestReplicaSetCommand = (containerName: string, port: number): string => {
@@ -47,5 +54,5 @@ export const mongoTestReplicaSetCommand = (containerName: string, port: number):
 	const evalArg = JSON.stringify(mongoReplicaSetEnsureEval(port));
 	const giveUp = `docker logs ${name} >&2 || true`;
 	const listen = mongoAtlasLocalContainerPort;
-	return `deadline=$((SECONDS+${mongoTestContainerReadySeconds})); until docker exec ${name} mongosh --port ${listen} --quiet --eval "print(1)"; do if [ "$SECONDS" -ge "$deadline" ]; then ${giveUp}; echo "Mongo did not answer within ${mongoTestContainerReadySeconds}s" >&2; exit 1; fi; sleep 2; done; docker exec ${name} mongosh --port ${listen} --quiet --eval ${evalArg} || { ${giveUp}; echo "Mongo did not become primary within ${mongoTestContainerReadySeconds}s" >&2; exit 1; }`;
+	return `deadline=$((SECONDS+${mongoTestContainerReadySeconds})); until docker exec ${name} ${mongoAtlasLocalHealthCheck} >/dev/null 2>&1; do if [ "$SECONDS" -ge "$deadline" ]; then ${giveUp}; echo "Mongo was not ready within ${mongoTestContainerReadySeconds}s" >&2; exit 1; fi; sleep 2; done; docker exec ${name} mongosh --port ${listen} --quiet --eval ${evalArg} || { ${giveUp}; echo "Mongo did not become primary within ${mongoTestContainerReadySeconds}s" >&2; exit 1; }`;
 };
