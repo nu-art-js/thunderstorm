@@ -215,4 +215,60 @@ describe('OAuth job-account login refresh', () => {
 			expect(previous?.revoked, 'spent token').to.equal(true);
 		});
 	});
+
+	it('gives the access token of the binder, and refreshes twice in one second', async () => {
+		await stormTester(Storm_JobLoginRefresh, async () => {
+			const resource = 'https://product.test/mcp/product';
+			const minted: string[] = [];
+			ModuleBE_OAuthServer.registerContextBinder(asked => asked === resource, {
+				loadConsentContext: async () => ({kind: 'product'}),
+				resolveConsentRedirect: () => 'https://oauth.test/consent',
+				mintSession: async () => '',
+				mintAccessToken: async (sessionId, asked) => {
+					minted.push((await ModuleBE_SessionDB._session.query.byId(sessionId)).accountId);
+					return `token for ${asked}`;
+				},
+			});
+
+			const account = await ModuleBE_AccountDB.impl.create({email: 'chat@oauth.test', type: 'service'});
+			const session = await new MemStorage().init(async () =>
+				ModuleBE_SessionDB._session.create({initialClaims: {accountId: account._id, deviceId: generateHex(32), label: 'chat'}}));
+			const clientId = randomUUID();
+			let refreshToken = randomUUID() as string;
+			await asSystem(() => ModuleBE_OAuthTokenDB.create.item({
+				tokenHash: createHash('sha256').update(refreshToken).digest('hex'),
+				clientId,
+				userId: account._id,
+				scopes: ['mcp'],
+				resource,
+				expiresAt: Date.now() + Day,
+				issuedAt: Date.now(),
+				revoked: false,
+				tokenType: 'refresh',
+				sessionId: session._id,
+				tokenKind: OAuthTokenKind_SessionJwt,
+			}));
+
+			for (let round = 0; round < 2; round++) {
+				let body: {refresh_token?: string; access_token?: string; error?: string} | undefined;
+				const res = {
+					status: () => res,
+					json: (payload: typeof body) => {
+						body = payload;
+						return res;
+					},
+					send: () => res,
+				};
+				await new MemStorage().init(async () => {
+					MemKey_HttpRawResponse.set(res as never);
+					MemKey_HttpResponse.set({markConsumed() {}, setHeader() {}} as never);
+					await ModuleBE_OAuthServer.handleToken({grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId});
+				});
+				expect(body?.error, `refresh ${round}`).to.equal(undefined);
+				expect(body?.access_token).to.equal(`token for ${resource}`);
+				refreshToken = body!.refresh_token!;
+			}
+			expect(minted).to.deep.equal([account._id, account._id]);
+		});
+	});
 });

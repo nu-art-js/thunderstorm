@@ -18,6 +18,7 @@ import {ModuleBE_OAuthSigningKeyDB} from './ModuleBE_OAuthSigningKeyDB.js';
 import {ModuleBE_OAuthTokenDB} from './ModuleBE_OAuthTokenDB.js';
 import {MemKey_AccountId, MemKey_DB_Session, ModuleBE_SessionDB} from '@nu-art/user-account-backend';
 import {MemKey_OAuthClientId} from './ModuleBE_OAuthClientSessionData.js';
+import type {DB_Session} from '@nu-art/user-account-shared';
 import {HttpCodes} from '@nu-art/api-types';
 import {trackBackground} from '@nu-art/db-api-backend';
 import {asSystem} from '@nu-art/document-access-backend';
@@ -542,6 +543,7 @@ export class ModuleBE_OAuthServer_Class
 				return;
 			}
 
+			const accessToken = await this.sessionAccessToken(grant.resource, dbSession);
 			const refreshTokenValue = await this.issueRefreshToken(
 				grant.userId,
 				grant.clientId,
@@ -556,7 +558,7 @@ export class ModuleBE_OAuthServer_Class
 
 			this.logInfo(`  SESSION JWT ISSUED: clientId=${clientId}, accountId=${grant.userId}, sessionId=${dbSession._id}`);
 			res.json({
-				access_token: dbSession.sessionIdJwt,
+				access_token: accessToken,
 				token_type: 'Bearer',
 				expires_in: Math.floor(this.config.accessTokenTtlMs / 1000),
 				scope: grant.scopes.join(' '),
@@ -618,6 +620,7 @@ export class ModuleBE_OAuthServer_Class
 			// expired) JWT signature and re-mints claims without collectSessionData.
 			const dbSession = await ModuleBE_SessionDB._session.rotate.refreshViaExpiredJwt.byId(tokenRecord.sessionId, endAt);
 
+			const accessToken = await this.sessionAccessToken(tokenRecord.resource, dbSession);
 			const newRefreshToken = await this.issueRefreshToken(
 				tokenRecord.userId,
 				tokenRecord.clientId,
@@ -634,7 +637,7 @@ export class ModuleBE_OAuthServer_Class
 
 			this.logInfo(`  SESSION JWT REFRESHED: clientId=${clientId}, sessionId=${dbSession._id}`);
 			res.json({
-				access_token: dbSession.sessionIdJwt,
+				access_token: accessToken,
 				token_type: 'Bearer',
 				expires_in: Math.floor(this.config.accessTokenTtlMs / 1000),
 				scope: tokenRecord.scopes.join(' '),
@@ -734,6 +737,11 @@ export class ModuleBE_OAuthServer_Class
 		if (applicative === undefined)
 			return tokenExpiresAt;
 		return Math.min(tokenExpiresAt, applicative);
+	}
+
+	/** What the client sends to the resource. The binder decides; without its word it is the session itself. */
+	private async sessionAccessToken(resource: string | undefined, session: DB_Session): Promise<string> {
+		return await this.resolveContextBinder(resource)?.mintAccessToken?.(session._id, resource) ?? session.sessionIdJwt;
 	}
 
 	private resolveContextBinder(resource: string | undefined): OAuthContextBinder | undefined {

@@ -42,6 +42,12 @@ export type OAuthContextBinder = {
 	mintSession: (params: OAuthContextMintParams) => Promise<string>;
 	/** Absolute end of this login, in ms. Undefined when this binder has no earlier end. */
 	sessionEndAt?: (sessionId: string) => Promise<number | undefined>;
+	/**
+	 * The access token the client gets for this resource, at the first exchange and at every refresh. Undefined when it is the JWT of the session itself.
+	 * It must live as long as `accessTokenTtlMs` of the server.
+	 * Example: an identity provider gives a chat a token that only Quill accepts, and never the person's own session.
+	 */
+	mintAccessToken?: (sessionId: string, resource?: string) => Promise<string>;
 };
 
 // Predicate a module supplies at registration to claim the (opaque) RFC 8707 resource(s) it governs.

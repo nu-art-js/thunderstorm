@@ -233,7 +233,8 @@ export class ModuleBE_SessionDB_Class
 		},
 		save: async (content: Props_CreateSession, jwt: string) => {
 			const _id = hashToUniqueId<DatabaseDef_Session['dbKey']>(jwt);
-			const validSessionJwtMd5s = content.prevSessions ? [_id, ...content.prevSessions] : [_id];
+			// Two JWTs of the same claims in the same second are equal, so the previous id can be this one. It must not be deleted below.
+			const validSessionJwtMd5s = [_id, ...(content.prevSessions ?? []).filter(id => id !== _id)];
 			if (validSessionJwtMd5s.length > this.config.maxPrevSession)
 				validSessionJwtMd5s.length = this.config.maxPrevSession;
 
