@@ -21,6 +21,7 @@ import {HttpServer, ServerApi} from '@nu-art/http-server';
 import {ModuleBE_BaseFunction, ModuleBE_Firebase} from '@nu-art/firebase-backend';
 import type {StormConfig} from './BaseStorm.js';
 import {BaseStorm} from './BaseStorm.js';
+import {DefaultAppName_RootLiveliness, ModuleBE_RootLiveliness_Class} from './ModuleBE_RootLiveliness.js';
 
 const modules: Module[] = [
 	ModuleBE_Firebase,
@@ -35,7 +36,14 @@ export class Storm
 		super(config);
 		BeLogged.addClient(process.env.GCLOUD_PROJECT && process.env.FUNCTIONS_EMULATOR ? LogClient_Terminal : LogClient_Function);
 		this.addModulePack(modules);
+		if (this.registersRootLiveliness())
+			this.addModulePack([new ModuleBE_RootLiveliness_Class(this.innerConfig.appName ?? DefaultAppName_RootLiveliness)]);
+
 		this.setMinLevel(LogLevel.Info);
+	}
+
+	registersRootLiveliness(): boolean {
+		return this.innerConfig.rootLiveliness !== false;
 	}
 
 	init() {
