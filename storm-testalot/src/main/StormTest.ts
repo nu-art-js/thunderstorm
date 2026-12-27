@@ -47,7 +47,8 @@ export class StormTest {
 	}
 
 	async init() {
-		new Storm({envKey: 'local', pathToDefaultConfig: '_config/default', pathToEnvOverrideConfig: '_config/test'})
+		// Every test case builds a Storm on the one HTTP server of the process, and a route can be added to it only once.
+		new Storm({rootLiveliness: false, envKey: 'local', pathToDefaultConfig: '_config/default', pathToEnvOverrideConfig: '_config/test'})
 			.addModulePack(this.testConfig.modules)
 			.setConfig({...this.testConfig.config, isDebug: true})
 			.init();
