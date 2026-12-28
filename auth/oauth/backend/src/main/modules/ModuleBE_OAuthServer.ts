@@ -32,6 +32,8 @@ type Config = {
 	signingAlgorithm: 'RS256' | 'ES256';
 	/** RFC 8414 `scopes_supported`. Empty while this AS does not use OAuth scopes as an ACL. */
 	scopesSupported: string[];
+	/** Bind the session JWT resolver at init. A product that already called `setUserResolver` keeps that resolver. */
+	bindSessionUserResolver: boolean;
 };
 
 const DefaultConfig: Config = {
@@ -42,6 +44,7 @@ const DefaultConfig: Config = {
 	authorizationCodeTtlMs: 600_000,
 	signingAlgorithm: 'RS256',
 	scopesSupported: [],
+	bindSessionUserResolver: true,
 };
 
 /** API origin the client used. Host wins over the configured API origin so a sandbox cannot advertise stable. */
@@ -75,6 +78,7 @@ export class ModuleBE_OAuthServer_Class
 	private kid!: string;
 	private keysReady!: Promise<void>;
 	private userResolver?: OAuthUserResolver;
+	private sessionResolverBound = false;
 	private sessionRefreshRejected?: (token: DB_OAuthToken) => Promise<void>;
 	private readonly contextBinders: {matches: OAuthResourceMatcher; binder: OAuthContextBinder}[] = [];
 
@@ -95,6 +99,7 @@ export class ModuleBE_OAuthServer_Class
 
 	setUserResolver(resolver: OAuthUserResolver): this {
 		this.userResolver = resolver;
+		this.sessionResolverBound = false;
 		this.logInfo('OAuth userResolver registered');
 		return this;
 	}
@@ -115,6 +120,22 @@ export class ModuleBE_OAuthServer_Class
 	}
 
 	protected init(): void {
+		if (this.config.bindSessionUserResolver && !this.userResolver) {
+			this.userResolver = {
+				resolveAccountId: async (sessionJwt: string) => {
+					const claims = await ModuleBE_SessionDB.token.verify(sessionJwt);
+					return claims.accountId;
+				},
+			};
+			this.sessionResolverBound = true;
+			this.logInfo('OAuth userResolver registered');
+		}
+
+		if (!this.config.bindSessionUserResolver && this.sessionResolverBound) {
+			this.userResolver = undefined;
+			this.sessionResolverBound = false;
+		}
+
 		const issuer = this.configuredApiOrigin(this.config.issuer);
 		const baseUrl = this.configuredApiOrigin(this.config.baseUrl);
 		this.logInfo(`OAuth server initializing — issuer: '${issuer}', baseUrl: '${baseUrl}'`);

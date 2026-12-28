@@ -33,6 +33,7 @@ import {
 	PermissionScope_Developer,
 	PermissionScope_ServiceAccount,
 	permissionScopeId,
+	UserPermissions_DbKey,
 	type PermissionScope,
 } from '@nu-art/permissions-shared';
 import {graph_ProjectSetup, ModuleBE_ActionProcessor, projectSetupReaches} from '@nu-art/action-processor-backend';
@@ -453,6 +454,7 @@ class ModuleBE_Permissions_Class
 			await this.ensureAppDefinedGroups();
 			await this.syncPersonalGroupsForExistingAccounts();
 			await this.addExistingUsersToDefaultGroup();
+			await this.stampUnstampedUserPermissionsUnderBootstrap();
 			await this.recomputePermissionsForAllUsers();
 			this.logInfoBold('Recomputed UserPermissions for all users');
 			this.logDebug('[FIRST_USER] bootstrap: ensureDefinedGroups complete');
@@ -1278,6 +1280,33 @@ class ModuleBE_Permissions_Class
 			__access: extendStamp(AccessGroup_DbKey, existing, this.accessGroupAccessResolver(existing).__access, true),
 		} as DB_AccessGroup));
 		this.logInfo(`Stamped access group id=${groupId}`);
+	}
+
+	/**
+	 * Boot and setup stamp a stored user-permissions row that has no `__access`.
+	 * The write is the same create stamp a new row would get. Login then rewrites
+	 * the row. A row that already has `__access` stays as it is.
+	 */
+	async stampUnstampedUserPermissions(): Promise<void> {
+		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.stampUnstampedUserPermissionsUnderBootstrap());
+	}
+
+	private async stampUnstampedUserPermissionsUnderBootstrap() {
+		const rows = await ModuleBE_UserPermissionsDB.query.unManipulatedQuery({where: {}}) as (DB_UserPermissions & {__access?: DocumentAccessInner})[];
+		for (const row of rows)
+			await this.stampUnstampedUserPermission(row);
+	}
+
+	private async stampUnstampedUserPermission(row: DB_UserPermissions) {
+		const existing = await ModuleBE_UserPermissionsDB.query.uniqueUnmanipulated(row._id) as (DB_UserPermissions & {__access?: DocumentAccessInner}) | undefined;
+		if (!exists(existing) || exists(existing.__access))
+			return;
+
+		await withDocumentAccessBypass(() => ModuleBE_UserPermissionsDB.set.item({
+			...existing,
+			__access: extendStamp(UserPermissions_DbKey, existing, this.permissionsAccessResolver(existing).__access, true),
+		} as DB_UserPermissions));
+		this.logInfo(`Stamped user-permissions id=${row._id}`);
 	}
 
 	// --- Bootstrap: ensure permissions infrastructure access groups ---
