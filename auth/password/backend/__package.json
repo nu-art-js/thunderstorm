@@ -35,6 +35,8 @@
     "@nu-art/ts-email-backend": "?"
   },
   "devDependencies": {
+    "@nu-art/action-processor-backend": "?",
+    "@nu-art/firebase-backend": "?",
     "@nu-art/testalot": "?",
     "@nu-art/storm-testalot": "?"
   },
