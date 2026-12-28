@@ -64,6 +64,22 @@ describe('Project setup - demand-driven from the app root', () => {
 		expect(calls).to.deep.equal(['low', 'mid', 'app']);
 	});
 
+	it('starts over when an action meets a write of somebody else', async () => {
+		const Key_Conflict = asDispatchKey('test.conflict');
+		class Module_Conflict {
+			@OnDispatch(graph_ProjectSetup, {key: Key_Conflict, runAfter: [Key_Low]})
+			async conflict() {
+				calls.push('conflict');
+				if (calls.length < 4)
+					throw Object.assign(new Error('Write conflict'), {code: 112});
+			}
+		}
+		new Module_Conflict();
+		setProjectSetupRoots(Key_Conflict);
+		await runProjectSetup();
+		expect(calls).to.deep.equal(['low', 'conflict', 'low', 'conflict']);
+	});
+
 	it('fails loudly without an app root and runs no action', async () => {
 		let error: Error | undefined;
 		try {

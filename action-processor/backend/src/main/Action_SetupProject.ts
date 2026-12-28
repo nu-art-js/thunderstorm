@@ -5,8 +5,9 @@
  */
 
 import {ActionDeclaration} from './types.js';
-import {BadImplementationException, GraphDispatcher, Logger, type DispatchKey} from '@nu-art/ts-common';
+import {BadImplementationException, GraphDispatcher, Logger, Minute, type DispatchKey} from '@nu-art/ts-common';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
+import {retryOnConflict} from '@nu-art/db-api-backend';
 import {asCallerOrSystem} from '@nu-art/document-access-backend';
 
 export interface OnProjectSetupAction {
@@ -20,6 +21,9 @@ export interface OnProjectSetupAction {
 export const graph_ProjectSetup = new GraphDispatcher<OnProjectSetupAction, '__onProjectSetupAction'>('__onProjectSetupAction', {bindByKey: true});
 
 const projectSetupRoots: DispatchKey[] = [];
+
+/** Setup runs while the server already answers people, and a failed setup ends the process. */
+const KeepTryingSetupMs = 5 * Minute;
 
 /**
  * The app's root setup action(s). Project setup runs only these and their transitive dependencies.
@@ -39,7 +43,8 @@ const Action_SetupProject = async (logger: Logger) => {
 			throw new BadImplementationException('No project setup roots: the app must call setProjectSetupRoots(...) with its root setup action before project setup runs');
 
 		logger.logInfoBold(`SetupProject actions from: [${projectSetupRoots.join(', ')}]`);
-		await asCallerOrSystem(() => graph_ProjectSetup.dispatchFrom(projectSetupRoots));
+		// Every action may run again, so a person who signs up meanwhile makes setup start over instead of fail.
+		await retryOnConflict(() => asCallerOrSystem(() => graph_ProjectSetup.dispatchFrom(projectSetupRoots)), KeepTryingSetupMs);
 
 		logger.logInfo('Project Setup Completed!');
 	});

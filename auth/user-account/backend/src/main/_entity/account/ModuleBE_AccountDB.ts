@@ -8,7 +8,7 @@ import {
 	Year
 } from '@nu-art/ts-common';
 import {DB_BaseObject} from '@nu-art/db-api-shared';
-import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
+import {ModuleBE_BaseDB, retryOnConflict} from '@nu-art/db-api-backend';
 import {ApiHandler} from '@nu-art/http-server';
 
 import {HttpCodes} from '@nu-art/api-types';
@@ -153,9 +153,9 @@ export class ModuleBE_AccountDB_Class
 		},
 		onAccountLogin: async (account: DB_Account) => {
 			this.logDebug(`onAccountLogin: dispatching for _id='${account._id}' email='${account.email}'`);
-			await asCallerOrSystem(() => this.runTransaction(async () => {
+			await asCallerOrSystem(() => retryOnConflict(() => this.runTransaction(async () => {
 				await dispatch_onAccountLogin.dispatchModuleAsyncSerial(account);
-			}));
+			})));
 			this.logDebug(`onAccountLogin: dispatch complete`);
 		},
 		queryAccountByEmail: async (credentials: AccountEmail): Promise<DB_Account> => {
@@ -179,7 +179,7 @@ export class ModuleBE_AccountDB_Class
 	async findOrCreateByEmail(email: string, type: string = 'user'): Promise<DB_Account> {
 		this.impl.fixEmail({email});
 		email = email.toLowerCase();
-		return this.runTransaction(async () => {
+		return retryOnConflict(() => this.runTransaction(async () => {
 			try {
 				const account = await this.impl.queryAccountByEmail({email});
 				MemKey_AccountId.set(account._id);
@@ -194,17 +194,17 @@ export class ModuleBE_AccountDB_Class
 				await this.impl.onAccountCreated(account);
 				return account;
 			}
-		});
+		}));
 	}
 
 	account = {
 		create: async (createAccountRequest: API_UserAccount['createAccount']['Body']): Promise<API_UserAccount['createAccount']['Response']> => {
 			this.impl.fixEmail(createAccountRequest);
-			return this.runTransaction(async () => {
+			return retryOnConflict(() => this.runTransaction(async () => {
 				const dbAccount = await this.impl.create(createAccountRequest);
 				await this.impl.onAccountCreated(dbAccount);
 				return dbAccount;
-			});
+			}));
 		},
 		logout: async () => {
 			const sessionId = Header_AuthorizationDeprecated403.get();

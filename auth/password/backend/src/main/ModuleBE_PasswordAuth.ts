@@ -16,6 +16,7 @@ import {
 	PasswordAssertionConfig,
 	PasswordAssertionResponseError,
 } from '@nu-art/password-auth-shared';
+import {retryOnConflict} from '@nu-art/db-api-backend';
 import {DB_Account} from '@nu-art/user-account-shared';
 import {ModuleBE_AccountDB, ModuleBE_AuthGate, CollectAuthMethodStatus} from '@nu-art/user-account-backend';
 import {BaseSessionClaims, CollectSessionData, MemKey_AccountEmail, MemKey_AccountId, MemKey_DB_Session, ModuleBE_SessionDB} from '@nu-art/user-account-backend';
@@ -94,9 +95,10 @@ export class ModuleBE_PasswordAuth_Class
 
 		// Login creates the session as bootstrap SA, which filters Account reads by __access,
 		// so registration must create under the same SA context.
+		// Every new account joins the same default group, so two at once, or one while setup runs, meet as a write conflict.
 		const dbAccount = await ModuleBE_Permissions.runAsServiceAccount(ServiceAccountId_Bootstrap, async () =>
-			ModuleBE_AccountDB.runTransaction(() =>
-				this.createRegisteredAccount({email: body.email, password: body.password})));
+			retryOnConflict(() => ModuleBE_AccountDB.runTransaction(() =>
+				this.createRegisteredAccount({email: body.email, password: body.password}))));
 
 		this.logInfo(JSON.stringify({
 			event: 'user.registered',
