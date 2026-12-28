@@ -1,7 +1,7 @@
 /*
  * ts-common is the basic building blocks of our typescript projects
  *
- * Copyright (C) 2020 Adam van der Kruk aka TacB0sS
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,6 +19,8 @@
 import {Brand, FunctionKeys} from '../utils/types.js';
 import {BadImplementationException} from './exceptions/exceptions.js';
 import {Logger} from './logger/index.js';
+import {Module as ModuleBase} from './module.js';
+import {ModuleManager} from './module-manager.js';
 
 type GraphParamResolver<Type, Key extends keyof Type> =
 	Type[Key] extends (...args: any) => any ? Parameters<Type[Key]> : never;
@@ -49,6 +51,7 @@ type GraphNode<P extends any[] = any[]> = {
  * this class never scans RuntimeModules; Dispatcher never reads these nodes.
  *
  * @OnDispatch(graph, spec) registers on instance construct (ApiHandler pattern).
+ * When a ModuleManager exists, dispatch skips a Module listener that is not in the pack or not initiated.
  * The decorator binds the call by key. Method name must be the graph's __xxxxx unless the graph is
  * created with {bindByKey: true}, in which case any method name is accepted.
  */
@@ -234,7 +237,13 @@ export function OnDispatch<T, K extends FunctionKeys<T>, Module>(
 				key: spec.key,
 				runAfter: spec.runAfter,
 				runBefore: spec.runBefore,
-				run: (...p) => originalMethod.call(this, ...p),
+				run: (...p) => {
+					if (this instanceof ModuleBase && ModuleManager.instance
+						&& (!ModuleManager.instance.modules.includes(this) || !this.isInitiated()))
+						return;
+
+					return originalMethod.call(this, ...p);
+				},
 			});
 		});
 
