@@ -1,7 +1,16 @@
+/*
+ * ts-common is the basic building blocks of our typescript projects
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
+ * Licensed under the Apache License, Version 2.0
+ */
+
 import {expect} from 'chai';
+import {Application} from '../../main/core/application.js';
 import {BadImplementationException} from '../../main/core/exceptions/exceptions.js';
 import {Dispatcher} from '../../main/core/dispatcher.js';
 import {GraphDispatcher, OnDispatch} from '../../main/core/graph-dispatcher.js';
+import {Module} from '../../main/core/module.js';
+import {ModuleManager} from '../../main/core/module-manager.js';
 import {
 	constructDeleteDummies_RunAfter,
 	constructDeleteDummies_RunBefore,
@@ -165,6 +174,48 @@ describe('GraphDispatcher', () => {
 
 				void ModuleBE_WrongName_Class;
 			}).to.throw(BadImplementationException, /must be named __performProjectSetup/);
+		});
+
+		it('does not run a constructed module that is not in the started pack', async () => {
+			await ModuleManager.destroy();
+			new Application();
+			const graph = newDeleteGraph();
+			const seen: string[] = [];
+
+			class ModuleBE_UnstartedListener_Class
+				extends Module {
+				@OnDispatch(graph, {key: Key_ProjectPurge})
+				async __onOrganizationPurging(organizationId: string): Promise<void> {
+					seen.push(organizationId);
+				}
+			}
+
+			new ModuleBE_UnstartedListener_Class();
+			await graph.dispatch('org-42');
+			expect(seen).to.deep.equal([]);
+			await ModuleManager.destroy();
+		});
+
+		it('runs a started module listener', async () => {
+			await ModuleManager.destroy();
+			const app = new Application();
+			const graph = newDeleteGraph();
+			const seen: string[] = [];
+
+			class ModuleBE_StartedListener_Class
+				extends Module {
+				@OnDispatch(graph, {key: Key_ProjectPurge})
+				async __onOrganizationPurging(organizationId: string): Promise<void> {
+					seen.push(organizationId);
+				}
+			}
+
+			const started = new ModuleBE_StartedListener_Class();
+			app.addModulePack([started]);
+			app.init();
+			await graph.dispatch('org-42');
+			expect(seen).to.deep.equal(['org-42']);
+			await ModuleManager.destroy();
 		});
 	});
 

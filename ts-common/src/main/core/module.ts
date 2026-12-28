@@ -1,7 +1,7 @@
 /*
  * ts-common is the basic building blocks of our typescript projects
  *
- * Copyright (C) 2020 Adam van der Kruk aka TacB0sS
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -143,6 +143,11 @@ export abstract class Module<Config extends TS_Object = any>
 	 */
 	public getName(): string {
 		return this.name;
+	}
+
+	/** Whether ModuleManager finished init() for this module. */
+	public isInitiated(): boolean {
+		return this.initiated;
 	}
 
 	/**
