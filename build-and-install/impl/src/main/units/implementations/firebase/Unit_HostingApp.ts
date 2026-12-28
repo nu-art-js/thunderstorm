@@ -12,10 +12,12 @@ import {
 	CONST_VersionApp
 } from '../../../config/consts.js';
 import {Commando_NVM, CommandoException} from '@nu-art/commando';
+import {readdir} from 'fs/promises';
 import {resolve} from 'path';
 import {Phase_BuildPushImage, Phase_Deploy, Phase_DeployImage, Phase_Launch} from '../../../phases/definitions/consts.js';
 import {Unit_TypescriptLib, Unit_TypescriptLib_Config} from '../Unit_TypescriptLib.js';
 import {deployLogFilter, ensureArtifactRegistryRepository} from './common.js';
+import {assertPageReadsEnvConfig, hostingConfigSource, hostingIndexWithEnvConfig} from './hosting-env-config.js';
 import {FileSystemUtils} from '@nu-art/ts-common/utils/FileSystemUtils';
 
 export type FirebaseHostingConfig = {
@@ -149,8 +151,19 @@ export abstract class Unit_HostingApp<C extends Unit_HostingApp_Config = Unit_Ho
 	private async resolveHostingRuntimeConfig() {
 		const envConfig = this.getEnvConfig().config;
 		const targetPath = resolve(this.config.fullPath, `./src/main/config.ts`);
-		const fileContent = `export const config = ${JSON.stringify(envConfig, null, 2)};`;
-		await FileSystemUtils.file.write(targetPath, fileContent);
+		await FileSystemUtils.file.write(targetPath, hostingConfigSource(envConfig));
+	}
+
+	/** The package was built once for all environments. This gives its page the config of the environment it is deployed to. */
+	private async applyEnvConfigToPackage(packageDir: string, packageLabel: string) {
+		const envConfig = this.getEnvConfig().config;
+		const pageDir = resolve(packageDir, this.config.hostingConfig?.public ?? 'dist');
+		const scripts = (await readdir(pageDir, {recursive: true})).filter(file => file.endsWith('.js'));
+		assertPageReadsEnvConfig(await Promise.all(scripts.map(file => FileSystemUtils.file.read(resolve(pageDir, file)))), envConfig, packageLabel);
+
+		const indexPath = resolve(pageDir, 'index.html');
+		const html = await FileSystemUtils.file.read(indexPath);
+		await FileSystemUtils.file.write(indexPath, hostingIndexWithEnvConfig(html, envConfig));
 	}
 
 	//######################### Compile / Launch (abstract) #########################
@@ -310,6 +323,8 @@ export abstract class Unit_HostingApp<C extends Unit_HostingApp_Config = Unit_Ho
 			}
 		});
 		this.logInfo(`Extracted hosting package to: ${deployTempDir}`);
+
+		await this.applyEnvConfigToPackage(deployTempDir, `${packageName}:${deployTag}`);
 
 		this.logInfo(`Copying firebase configs..`);
 		const firebaseJsonPath = resolve(this.config.fullPath, CONST_FirebaseJSON);
