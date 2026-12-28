@@ -37,8 +37,6 @@ config.ts
 imports-*.svg
 
 **/src/**/tsconfig.json
-**/src/**/*.js
-**/src/**/*.js.map
 **/*.tgz
 fixture.txt
 _fixture.txt
