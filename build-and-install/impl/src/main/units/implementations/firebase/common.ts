@@ -2,6 +2,8 @@ import {LogTypes} from '@nu-art/commando';
 import {Logger, LogLevel} from '@nu-art/ts-common';
 import {CommandoException} from '@nu-art/commando';
 import {CommandoInteractive} from '@nu-art/commando';
+import {existsSync, readFileSync} from 'fs';
+import {resolve} from 'path';
 
 const warn = ['missing required API'];
 const info = ['=== Deploying', 'functions: Successfully deployed function'];
@@ -90,11 +92,34 @@ export function resolveCloudRunRegion(containerDeployment: { runRegion?: string;
 }
 
 /**
- * Default RTDB instance URL for FIREBASE_CONFIG.databaseURL, in the Cloud Run region (resolveCloudRunRegion):
+ * RTDB URL from thunder-scripts.json `rtdb.planes.<env>.databaseURL`, when that plane sets one.
+ * A relocated database is not the default instance, so the region fallback below is not enough.
+ */
+export function readThunderScriptsDatabaseURL(projectRoot: string, env: string): string | undefined {
+	const thunderPath = resolve(projectRoot, 'thunder-scripts.json');
+	if (!existsSync(thunderPath))
+		return undefined;
+
+	const thunder = JSON.parse(readFileSync(thunderPath, 'utf8')) as {
+		rtdb?: {planes?: {[env: string]: {databaseURL?: string}}}
+	};
+	const configured = thunder.rtdb?.planes?.[env]?.databaseURL;
+	if (typeof configured !== 'string')
+		return undefined;
+
+	const url = configured.trim().replace(/\/$/, '');
+	return url || undefined;
+}
+
+/**
+ * FIREBASE_CONFIG.databaseURL: thunder-scripts.json when that env sets databaseURL,
+ * otherwise the default instance URL for the Cloud Run region (resolveCloudRunRegion):
  * us-central1 -> https://<project>-default-rtdb.firebaseio.com, any other region ->
  * https://<project>-default-rtdb.<region>.firebasedatabase.app
  */
-export function resolveDatabaseURL(projectId: string, region: string): string {
+export function resolveDatabaseURL(projectId: string, region: string, configuredUrl?: string): string {
+	if (configuredUrl)
+		return configuredUrl.replace(/\/$/, '');
 	if (region === 'us-central1')
 		return `https://${projectId}-default-rtdb.firebaseio.com`;
 	return `https://${projectId}-default-rtdb.${region}.firebasedatabase.app`;

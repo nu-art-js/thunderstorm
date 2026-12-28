@@ -17,7 +17,7 @@ import {dirname, resolve} from 'path';
 import {existsSync} from 'fs';
 import {DEFAULT_TEMPLATE_PATTERN, FileSystemUtils} from '@nu-art/ts-common/utils/FileSystemUtils';
 import {Unit_TypescriptLib, Unit_TypescriptLib_Config} from '../Unit_TypescriptLib.js';
-import {deployLogFilter, ensureArtifactRegistryRepository, resolveCloudRunRegion, resolveDatabaseURL} from './common.js';
+import {deployLogFilter, ensureArtifactRegistryRepository, readThunderScriptsDatabaseURL, resolveCloudRunRegion, resolveDatabaseURL} from './common.js';
 import {cloudSchedulerCron, invokerIamDisabled} from './cloud-scheduler.js';
 import {imageDepsStubJson, readImageManifests} from './image-deps-manifest.js';
 import {mongoEmuContainerBaseName, mongoEmuContainerName, mongoReplicaSetEnsureEval} from './mongo-emulator.js';
@@ -803,7 +803,7 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 		const locationId = region.replace(/\d+$/, '');
 		const firebaseConfig = {
 			projectId: runtimeProjectId,
-			databaseURL: resolveDatabaseURL(runtimeProjectId, region),
+			databaseURL: resolveDatabaseURL(runtimeProjectId, region, this.resolveConfiguredDatabaseURL()),
 			storageBucket: `${runtimeProjectId}.appspot.com`,
 			locationId: locationId
 		};
@@ -920,7 +920,7 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 			GOOGLE_CLOUD_PROJECT: runtimeProjectId,
 			FIREBASE_CONFIG: JSON.stringify({
 				projectId: runtimeProjectId,
-				databaseURL: resolveDatabaseURL(runtimeProjectId, region),
+				databaseURL: resolveDatabaseURL(runtimeProjectId, region, this.resolveConfiguredDatabaseURL()),
 				storageBucket: `${runtimeProjectId}.appspot.com`,
 				locationId: locationId,
 			}),
@@ -1091,6 +1091,11 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 			throw new ImplementationMissingException(`Missing EnvConfig in unit ${this.config.key}`);
 
 		return envConfig;
+	}
+
+	private resolveConfiguredDatabaseURL() {
+		const projectRoot = this.runtimeContext.parentUnit?.config.fullPath ?? this.config.fullPath;
+		return readThunderScriptsDatabaseURL(projectRoot, this.runtimeContext.runtimeParams.environment);
 	}
 
 	private async resolveFunctionsRC() {
