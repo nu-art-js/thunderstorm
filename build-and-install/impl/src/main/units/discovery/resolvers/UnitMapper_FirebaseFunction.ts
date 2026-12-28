@@ -15,7 +15,7 @@ import {
 	TypedMap
 } from '@nu-art/ts-common';
 import {resolvePackageOutputDir, UnitConfigJSON_Node, UnitMapper_Node, UnitMapper_NodeContext} from './UnitMapper_Node.js';
-import {FunctionConfig, Unit_FirebaseFunctionsApp} from '../../implementations/firebase/Unit_FirebaseFunctionsApp.js';
+import {FunctionConfig, Unit_FirebaseFunctionsApp, Unit_FirebaseFunctionsApp_Config} from '../../implementations/firebase/Unit_FirebaseFunctionsApp.js';
 import {resolve} from 'path';
 import {BaiParam_SetEnv} from '../../../core/params.js';
 
@@ -28,11 +28,16 @@ type EnvConfig = {
 	projectId: string,
 	isLocal?: boolean,
 	functions?: EnvFunctionOverride[],
+	/** Cloud Run region of this environment, instead of containerDeployment.runRegion. Lets staging move to another region before production does. */
+	runRegion?: string,
+	/** Address of the Realtime Database when it is not the default one of the project. A project whose database moved has the new one under its own name. */
+	databaseURL?: string,
 };
 
 type UnitConfigJSON_FirebaseFunction = UnitConfigJSON_Node & {
 	debugPort?: number, basePort?: number
 	envs: TypedMap<EnvConfig>
+	containerDeployment?: Unit_FirebaseFunctionsApp_Config['containerDeployment'],
 	ignore?: string[],
 	sslKey?: string
 	sslCert?: string
@@ -125,6 +130,8 @@ const valuesValidator = {
 	projectId: tsValidateAnyString,
 	isLocal: tsValidateBoolean(false),
 	functions: envFunctionsValidator,
+	runRegion: tsValidateOptionalAnyString,
+	databaseURL: tsValidateOptionalAnyString,
 };
 
 const mongoEmulatorValidator = {
@@ -132,6 +139,14 @@ const mongoEmulatorValidator = {
 	dbName: tsValidateOptionalAnyString,
 	dataDir: tsValidateOptionalAnyString,
 };
+
+/** The deployment of one environment: its own Cloud Run region wins over the shared one. */
+export function containerDeploymentOf<C extends {runRegion?: string}>(containerDeployment: C | undefined, env?: Pick<EnvConfig, 'runRegion'>): C | undefined {
+	if (!containerDeployment || !env?.runRegion)
+		return containerDeployment;
+
+	return {...containerDeployment, runRegion: env.runRegion};
+}
 
 function mergeFunctionConfigs(defaults: (string | FunctionConfig)[], overrides?: EnvFunctionOverride[]): FunctionConfig[] {
 	const normalized = defaults.map<FunctionConfig>(f =>
@@ -187,7 +202,8 @@ export class UnitMapper_FirebaseFunction_Class
 			defaultConfig: envUnitConfig?.defaultConfig,
 			envConfig: envUnitConfig?.envConfig,
 			projectId: envUnitConfig?.projectId,
-			isLocal: envUnitConfig?.isLocal ?? env === 'local'
+			isLocal: envUnitConfig?.isLocal ?? env === 'local',
+			databaseURL: envUnitConfig?.databaseURL,
 		};
 
 		const {type, ...unitConfig} = context.packageJson.unitConfig;
@@ -203,6 +219,7 @@ export class UnitMapper_FirebaseFunction_Class
 			...unitConfig,
 			functions,
 			envConfig,
+			containerDeployment: containerDeploymentOf(unitConfig.containerDeployment, envUnitConfig),
 			isTopLevelApp: true,
 			hasSelfHotReload: unitConfig.hasSelfHotReload ?? false,
 			packageJson: context.packageJson,

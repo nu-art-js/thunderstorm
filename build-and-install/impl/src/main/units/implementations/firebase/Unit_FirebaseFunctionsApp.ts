@@ -34,7 +34,14 @@ export const firebaseFunctionEmulator_WarningStrings: string[] = [
 	'⚠',
 ];
 
-type EnvConfig = { defaultConfig?: string, envConfig?: string, projectId: string, isLocal?: boolean };
+type EnvConfig = {
+	defaultConfig?: string,
+	envConfig?: string,
+	projectId: string,
+	isLocal?: boolean,
+	/** Address of the Realtime Database when it is not the default one of the project. */
+	databaseURL?: string,
+};
 
 export type FunctionTriggerType = 'http' | 'schedule' | 'eventarc';
 
@@ -803,7 +810,7 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 		const locationId = region.replace(/\d+$/, '');
 		const firebaseConfig = {
 			projectId: runtimeProjectId,
-			databaseURL: resolveDatabaseURL(runtimeProjectId, region),
+			databaseURL: this.getEnvConfig().databaseURL ?? resolveDatabaseURL(runtimeProjectId, region),
 			storageBucket: `${runtimeProjectId}.appspot.com`,
 			locationId: locationId
 		};
@@ -920,7 +927,7 @@ export class Unit_FirebaseFunctionsApp<C extends Unit_FirebaseFunctionsApp_Confi
 			GOOGLE_CLOUD_PROJECT: runtimeProjectId,
 			FIREBASE_CONFIG: JSON.stringify({
 				projectId: runtimeProjectId,
-				databaseURL: resolveDatabaseURL(runtimeProjectId, region),
+				databaseURL: this.getEnvConfig().databaseURL ?? resolveDatabaseURL(runtimeProjectId, region),
 				storageBucket: `${runtimeProjectId}.appspot.com`,
 				locationId: locationId,
 			}),
