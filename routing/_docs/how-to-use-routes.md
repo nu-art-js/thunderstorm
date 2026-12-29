@@ -118,7 +118,7 @@ export const ModulePackFE_MyConcept: Module[] = [
 
 The app's root route imports child routes from all concept libraries and local pages, composing them into a tree:
 
-**`app/frontend-vite/src/main/ui/pages/Page_Main/route.ts`:**
+**`app/frontend/src/main/ui/pages/Page_Main/route.ts`:**
 
 ```typescript
 import {TS_Route} from '@nu-art/thunder-routing';
@@ -146,7 +146,7 @@ Child `path` values are **relative** to the parent. Since the root has `path: ''
 
 The app entry registers all module packs and passes the root route to `ThunderstormDefaultApp`:
 
-**`app/frontend-vite/src/main/index.tsx`:**
+**`app/frontend/src/main/index.tsx`:**
 
 ```typescript
 import {Thunder} from '@nu-art/thunder-core';
@@ -407,7 +407,7 @@ This is a special case — normal concept pages should define routes as plain `T
 1. Create `Page_MyPage.tsx` component under `my-concept/frontend/src/main/ui/Page_MyPage/`
 2. Add a `React.lazy` route entry in the package's centralized `ui/routes.ts`
 3. Re-export the page component from the package barrel (`src/main/index.ts`) — routes are already exported via `routes.js`
-4. Add route to `Route_Page_Main.children` in `app/frontend-vite/src/main/ui/pages/Page_Main/route.ts`
-5. Ensure `ModulePackFE_MyConcept` is registered in `app/frontend-vite/src/main/index.tsx` via `.addModulePack()`
+4. Add route to `Route_Page_Main.children` in `app/frontend/src/main/ui/pages/Page_Main/route.ts`
+5. Ensure `ModulePackFE_MyConcept` is registered in `app/frontend/src/main/index.tsx` via `.addModulePack()`
 6. Add nav entry in `Page_Main.tsx` sidebar (if the page should appear in navigation)
 7. Verify the app shell wraps `<Outlet/>` with `<Suspense>` (should already be in place)
