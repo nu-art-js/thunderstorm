@@ -19,6 +19,7 @@ import {
 	permissionsAdminScopeValues,
 	retainDeclaredGroupMembers,
 	scopeEntriesForDefinedGroup,
+	setupEnablerScopeEntries,
 	shouldStampDeveloperAdminGroups,
 } from '../main/developer-admin-scope.js';
 
@@ -60,6 +61,12 @@ describe('developer admin scope', () => {
 		expect(entries).to.include(permissionScopeId('access-group', 'create'));
 		expect(entries).to.include(permissionScopeId('access-group', 'assign-scope'));
 		expect(entries).to.include(permissionScopeId('service-account', 'run'));
+	});
+
+	it('login and register assert only run-actions, not the rest of the admin catalog', () => {
+		expect(setupEnablerScopeEntries()).to.deep.equal([runId]);
+		expect(setupEnablerScopeEntries()).to.not.include(permissionScopeId(PermissionScope_Collection.key, 'upgrade'));
+		expect(permissionsAdminScopeEntries().length).to.be.greaterThan(setupEnablerScopeEntries().length);
 	});
 
 	it('registers one group per Permissions Admin scope, with Permissions Admin as a member', () => {

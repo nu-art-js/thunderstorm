@@ -36,13 +36,14 @@ import {
 	UserPermissions_DbKey,
 	type PermissionScope,
 } from '@nu-art/permissions-shared';
-import {graph_ProjectSetup, ModuleBE_ActionProcessor, projectSetupReaches} from '@nu-art/action-processor-backend';
+import {graph_ProjectSetup, ModuleBE_ActionProcessor} from '@nu-art/action-processor-backend';
 import {ModuleBE_PermissionScopeDB} from '../_entity/permission-scope/ModuleBE_PermissionScopeDB.js';
 import {ModuleBE_UserPermissionsDB} from '../_entity/user-permissions/ModuleBE_UserPermissionsDB.js';
 import type {AccessGroupChange, OnAccessGroupChanged} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
 import {ModuleBE_AccessGroupDB} from '../_entity/access-group/ModuleBE_AccessGroupDB.js';
 import {
 	MemKey_FirestoreTransaction,
+	ModuleBE_Firebase,
 	MongoCollection,
 	registerTransactionPreClose,
 	type TransactionWrapper,
@@ -53,19 +54,17 @@ import {type AccessContextResolver, asSystem, extendStamp, ModuleBE_DocumentAcce
 import {registerPermissionsAccessHooks} from '../document-access-enforcement.js';
 import {accessGroupCreateAccess, creatorPersonalGroupId} from '../access-group-stamp.js';
 import {DispatchKey_AccountPermissions, graph_OnAccountDeleted, ModuleBE_AccountDB, ModuleBE_SessionDB, OnAccountDeleted, OnNewUserRegistered, OnUserLogin} from '@nu-art/user-account-backend';
-import {AccountType_User, DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
+import {AccountType_Service, AccountType_User, DB_Account, DatabaseDef_Account, DatabaseDef_Session} from '@nu-art/user-account-shared';
 import {HttpCodes} from '@nu-art/api-types';
 import {dispatcher_readerRemoving, type ShareTargetApprover, type ShareTargetRequest} from '../document-share-events.js';
 import {dispatcher_accountAccessChanged} from '../access-change-events.js';
 import {
-	developerAdminGroupIds,
 	developerRunActionsScopeId,
-	groupsMissingDeveloperRunActions,
 	missingPermissionsAdminScopeValues,
 	permissionsAdminScopeEntries,
 	retainDeclaredGroupMembers,
 	scopeEntriesForDefinedGroup,
-	shouldStampDeveloperAdminGroups
+	setupEnablerScopeEntries
 } from '../developer-admin-scope.js';
 
 export type ShareAccessContext = Partial<DocumentAccessInner>;
@@ -143,6 +142,8 @@ const dispatcher_collectDefaultScopeValues = new Dispatcher<CollectDefaultScopeV
 export const DispatchKey_PermissionsGroups = asDispatchKey('setup.permissions-groups');
 export const DispatchKey_PermissionsReadBucket = asDispatchKey('setup.permissions-read-bucket');
 export const ActionKey_PermissionsDefaultMembers = 'permissions-default-members';
+/** `/state/ModuleBE_Permissions/promote-admin`. When true, the next non-admin human login joins Permissions Admin, then the node is deleted. */
+export const RtdbKey_PromotePermissionsAdmin = 'promote-admin';
 
 const PreCloseKey_PermissionsRematerialize = 'permissions.rematerialize';
 
@@ -463,57 +464,40 @@ class ModuleBE_Permissions_Class
 
 	// --- Account lifecycle hooks ---
 
+	/**
+	 * The only request-path ensure: enough groups for a session that can execute setup.
+	 * Personal group, Bootstrap Admin (SA), Permissions Admin with developer:run-actions
+	 * (and that scope row), first human joins that group (or a later human when
+	 * `/state/ModuleBE_Permissions/promote-admin` is true), rematerialize this account.
+	 * Default, the read bucket, and the rest of the admin catalog are project setup.
+	 */
+	private async ensureSetupEnablerIdentity(account: DB_Account): Promise<void> {
+		await this.ensurePersonalAccessGroup(account);
+		await this.ensureBootstrapSAAccessGroupExists();
+		await this.ensurePermissionsAdminSetupEnabler();
+		await this.promoteIfNoAdmin(account);
+	}
+
 	async ensureAccountPermissionIdentity(account: DB_Account): Promise<void> {
 		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, async () => {
-			await this.ensurePersonalAccessGroup(account);
-			await this.addToDefaultGroup(account);
-			await this.addToReadBucket(account);
+			await this.ensureSetupEnablerIdentity(account);
+			await this.scheduleAccountPermissionsRefresh(account._id);
 		});
 	}
 
-	/**
-	 * Every new user joins Default at registration. Read-bucket membership is added
-	 * when setup reaches that action; a read-bucket failure does not fail registration.
-	 */
 	async __onNewUserRegistered(account: DB_Account) {
 		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, async () => {
-			await this.ensurePersonalAccessGroup(account);
-			await this.addToDefaultGroup(account);
+			await this.ensureSetupEnablerIdentity(account);
+			await this.scheduleAccountPermissionsRefresh(account._id);
 		});
-
-		if (!this.usesReadBucket())
-			return;
-
-		try {
-			await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.addToReadBucket(account));
-		} catch (e: any) {
-			this.logWarning(`Read bucket membership for '${account._id}' not added at registration (next login retries)`, e);
-		}
-	}
-
-	/** The read bucket exists only where the app's setup roots reach its action. */
-	private usesReadBucket(): boolean {
-		return projectSetupReaches(DispatchKey_PermissionsReadBucket);
 	}
 
 	async __onUserLogin(account: DB_Account) {
 		this.logDebug(`__onUserLogin: processing permissions for _id='${account._id}' email='${account.email}'`);
 		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, async () => {
-			await this.ensurePersonalAccessGroup(account);
-			this.logDebug(`__onUserLogin: ensurePersonalAccessGroup done`);
-			await this.addToDefaultGroup(account);
-			this.logDebug(`__onUserLogin: addToDefaultGroup done`);
-			await this.addToReadBucket(account);
-			await this.promoteIfNoAdmin(account);
-			this.logDebug(`__onUserLogin: promoteIfNoAdmin done`);
+			await this.ensureSetupEnablerIdentity(account);
 			await this.resolveAdditionalGroupMemberships(account, 'login');
-			this.logDebug(`__onUserLogin: resolveAdditionalGroupMemberships done`);
-			await this.ensureDeveloperScopeOnAdminGroups();
-			this.logDebug(`__onUserLogin: ensureDeveloperScopeOnAdminGroups done`);
-			await this.ensurePermissionsAdminScopeValues();
-			this.logDebug(`__onUserLogin: ensurePermissionsAdminScopeValues done`);
 			await this.scheduleAccountPermissionsRefresh(account._id);
-			this.logDebug(`__onUserLogin: scheduleAccountPermissionsRefresh done`);
 		});
 	}
 
@@ -562,35 +546,30 @@ class ModuleBE_Permissions_Class
 		this.logDebug(`[FIRST_USER] ensurePersonalAccessGroup: created, verified=${!!verify}`);
 	}
 
-	private async addToDefaultGroup(account: DB_Account) {
-		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id);
-		const defaultGroup = await ModuleBE_AccessGroupDB.query.unique(GroupId_AppDefault);
-		this.logDebug(`[FIRST_USER] addToDefaultGroup: defaultGroup=${!!defaultGroup}, members=${defaultGroup?.members?.length}`);
-		if (!defaultGroup)
-			return;
-
-		if (defaultGroup.members.includes(personalGroupId))
-			return;
-
-		defaultGroup.members.push(personalGroupId);
-		await ModuleBE_AccessGroupDB.set.item(defaultGroup);
-		this.logDebug(`[FIRST_USER] addToDefaultGroup: user added, members now=${defaultGroup.members.length}`);
+	private promoteAdminFlagRef() {
+		return ModuleBE_Firebase.createModuleStateFirebaseRef<boolean>(this, RtdbKey_PromotePermissionsAdmin);
 	}
 
-	private async addToReadBucket(account: DB_Account) {
-		if (!this.usesReadBucket())
-			return;
+	private async promoteAdminFlagSet(): Promise<boolean> {
+		try {
+			return (await this.promoteAdminFlagRef().get()) === true;
+		} catch {
+			return false;
+		}
+	}
 
-		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id);
-		const group = await ModuleBE_AccessGroupDB.query.unique(GroupId_ReadBucket);
-		if (!group || group.members.includes(personalGroupId))
-			return;
-
-		group.members.push(personalGroupId);
-		await ModuleBE_AccessGroupDB.set.item(group);
+	private async clearPromoteAdminFlag(): Promise<void> {
+		try {
+			await this.promoteAdminFlagRef().delete();
+		} catch {
+			// no Realtime Database in some tests
+		}
 	}
 
 	private async promoteIfNoAdmin(account: DB_Account) {
+		if (account.type === AccountType_Service)
+			return;
+
 		const adminGroup = await ModuleBE_AccessGroupDB.query.unique(GroupId_PermissionsAdmin);
 		this.logDebug(`[FIRST_USER] promoteIfNoAdmin: adminGroup=${!!adminGroup}, members=${JSON.stringify(adminGroup?.members)}`);
 		if (!adminGroup) {
@@ -598,23 +577,27 @@ class ModuleBE_Permissions_Class
 			return;
 		}
 
-		const hasRealMembers = adminGroup.members.some(m => m !== GroupId_BootstrapServiceAccount);
-		if (hasRealMembers) {
-			this.logDebug(`[FIRST_USER] promoteIfNoAdmin: admin already has non-SA members — returning`);
-			return;
-		}
-
 		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id);
 		if (adminGroup.members.includes(personalGroupId))
 			return;
 
+		const hasRealMembers = adminGroup.members.some(m => m !== GroupId_BootstrapServiceAccount);
+		const promoteFlag = await this.promoteAdminFlagSet();
+		if (hasRealMembers && !promoteFlag) {
+			this.logDebug(`[FIRST_USER] promoteIfNoAdmin: admin already has non-SA members — returning`);
+			return;
+		}
+
 		adminGroup.members.push(personalGroupId);
 		await ModuleBE_AccessGroupDB.set.item(adminGroup);
+		if (promoteFlag)
+			await this.clearPromoteAdminFlag();
 		this.logInfo(JSON.stringify({
 			event: 'bootstrap/role assigned',
 			accountId: account._id,
 			personalGroupId,
 			adminGroupId: GroupId_PermissionsAdmin,
+			viaFlag: promoteFlag,
 		}));
 		this.logDebug(`[FIRST_USER] promoteIfNoAdmin: promoted ${personalGroupId} to admin`);
 	}
@@ -1189,19 +1172,62 @@ class ModuleBE_Permissions_Class
 
 	// --- Bootstrap: ensure service account access group ---
 
-	private async ensureBootstrapSAAccessGroup() {
-		const existing = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(GroupId_BootstrapServiceAccount) as (DB_AccessGroup & { __access?: DocumentAccessInner }) | undefined;
+	private async ensureBootstrapSAAccessGroupExists() {
+		const existing = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(GroupId_BootstrapServiceAccount);
+		if (existing)
+			return;
+
+		await ModuleBE_AccessGroupDB.create.item({
+			_id: GroupId_BootstrapServiceAccount,
+			type: 'service-account',
+			key: ServiceAccountId_Bootstrap,
+			label: 'Bootstrap Admin (SA)',
+			members: [],
+		});
+		this.logInfoBold('Created bootstrap service account access group');
+	}
+
+	/**
+	 * Permissions Admin with developer:run-actions, and that scope row.
+	 * Unions onto a stored group. Does not write the rest of the admin catalog.
+	 */
+	private async ensurePermissionsAdminSetupEnabler() {
+		const runId = developerRunActionsScopeId();
+		await ModuleBE_PermissionScopeDB.set.all([
+			{_id: runId, key: PermissionScope_Developer.key, value: 'run-actions'},
+		]);
+
+		const existing = await ModuleBE_AccessGroupDB.query.unique(GroupId_PermissionsAdmin);
 		if (!existing) {
 			await ModuleBE_AccessGroupDB.create.item({
-				_id: GroupId_BootstrapServiceAccount,
-				type: 'service-account',
-				key: ServiceAccountId_Bootstrap,
-				label: 'Bootstrap Admin (SA)',
-				members: [],
+				_id: GroupId_PermissionsAdmin,
+				type: 'custom',
+				key: 'permissions-admin',
+				label: 'Permissions Admin',
+				members: [GroupId_BootstrapServiceAccount],
+				scopeEntries: setupEnablerScopeEntries(),
 			});
-			this.logInfoBold('Created bootstrap service account access group');
+			this.logInfoBold('Permissions Admin created with developer:run-actions');
 			return;
 		}
+
+		const members = filterDuplicates([GroupId_BootstrapServiceAccount, ...(existing.members ?? [])]);
+		const scopeEntries = filterDuplicates([...(existing.scopeEntries ?? []), runId]);
+		if (members.length === existing.members.length && scopeEntries.length === (existing.scopeEntries ?? []).length)
+			return;
+
+		await ModuleBE_AccessGroupDB.set.item({
+			...existing,
+			members,
+			scopeEntries,
+		});
+	}
+
+	private async ensureBootstrapSAAccessGroup() {
+		await this.ensureBootstrapSAAccessGroupExists();
+		const existing = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(GroupId_BootstrapServiceAccount) as (DB_AccessGroup & { __access?: DocumentAccessInner }) | undefined;
+		if (!existing)
+			return;
 
 		const readers = existing.__access?.readers ?? [];
 		if (readers.includes(GroupId_PermissionsAdmin))
@@ -1389,34 +1415,7 @@ class ModuleBE_Permissions_Class
 	// --- Bootstrap: permissions admin group ---
 
 	/**
-	 * First sign-in after this scope exists stamps every admin group.
-	 * Later sign-ins stop once Permissions Admin already holds run-actions.
-	 * Setup keeps the same grant, so a later recompute does not drop it.
-	 */
-	private async ensureDeveloperScopeOnAdminGroups() {
-		const runId = developerRunActionsScopeId();
-		const admin = await ModuleBE_AccessGroupDB.query.unique(GroupId_PermissionsAdmin);
-		if (!shouldStampDeveloperAdminGroups(admin, runId))
-			return;
-
-		const viewId = permissionScopeId(PermissionScope_Developer.key, 'view');
-		await ModuleBE_PermissionScopeDB.set.all([
-			{_id: viewId, key: PermissionScope_Developer.key, value: 'view'},
-			{_id: runId, key: PermissionScope_Developer.key, value: 'run-actions'},
-		]);
-
-		const adminGroupIds = new Set<UniqueId>(developerAdminGroupIds(getRegisteredGroupDefinitions()));
-		const groups = await ModuleBE_AccessGroupDB.query.unManipulatedQuery({where: {}});
-		const dirty = groupsMissingDeveloperRunActions(groups, adminGroupIds, runId);
-		dirty.forEach(group => {
-			group.scopeEntries = [...(group.scopeEntries ?? []), runId];
-		});
-		if (dirty.length > 0)
-			await ModuleBE_AccessGroupDB.set.all(dirty);
-	}
-
-	/**
-	 * A scope value added to Permissions Admin after the group was stored reaches it on the next sign-in.
+	 * A scope value added to Permissions Admin after the group was stored. Setup writes the agreed catalog.
 	 * Example: collection:upgrade reaches a deployment whose setup ran before that scope existed.
 	 */
 	async ensurePermissionsAdminScopeValues() {

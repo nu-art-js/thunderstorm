@@ -14,6 +14,18 @@ export function developerRunActionsScopeId() {
 	return permissionScopeId(PermissionScope_Developer.key, 'run-actions');
 }
 
+/**
+ * The scope values register/login assert so a session can execute setup.
+ * Not the full Permissions Admin catalog — that is project setup.
+ */
+export function setupEnablerScopeValues(): {key: string; value: string}[] {
+	return [{key: PermissionScope_Developer.key, value: 'run-actions'}];
+}
+
+export function setupEnablerScopeEntries() {
+	return setupEnablerScopeValues().map(({key, value}) => permissionScopeId(key, value));
+}
+
 /** The scope values Permissions Admin holds. */
 export function permissionsAdminScopeValues(): {key: string; value: string}[] {
 	return [

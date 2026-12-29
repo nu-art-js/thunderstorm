@@ -92,7 +92,7 @@ const createAccount = (type: typeof AccountType_User | typeof AccountType_Servic
 describe('Default group membership', () => {
 	beforeEach(() => ModuleBE_BaseDB.setMongoDbName(TEST_MONGO_DB));
 
-	it('registration joins the new user to Default', async () => {
+	it('registration does not join the new user to Default', async () => {
 		await stormTester(StormTest_DefaultGroupMembership, async () => {
 			const mongo = await ModuleBE_Firebase.createAdminSession().getMongoClient();
 			await mongo.db(TEST_MONGO_DB).dropDatabase();
@@ -102,7 +102,7 @@ describe('Default group membership', () => {
 			await ModuleBE_Permissions.__onNewUserRegistered(account);
 
 			const defaultGroup = await readGroup(GroupId_AppDefault);
-			expect(defaultGroup?.members, 'registration adds the user personal group to Default').to.include(personalId(account._id));
+			expect(defaultGroup?.members, 'registration leaves Default for project setup').to.not.include(personalId(account._id));
 		});
 	});
 
