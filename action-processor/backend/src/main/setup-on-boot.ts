@@ -5,7 +5,7 @@
  */
 
 import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
-import {Logger} from '@nu-art/ts-common';
+import {BadImplementationException, ImplementationMissingException, Logger, Second} from '@nu-art/ts-common';
 import {ModuleBE_ActionProcessor} from './ModuleBE_ActionProcessor.js';
 import {runProjectSetup} from './Action_SetupProject.js';
 
@@ -14,71 +14,103 @@ export const Path_RunSetupOnBoot = 'run-setup-on-boot';
 /** Last app version that finished setup. Full path: `/state/ModuleBE_ActionProcessor/setup-completed-version`. */
 export const Path_SetupCompletedVersion = 'setup-completed-version';
 
+/** Cloud Run kills a start at 240s. Boot setup, including conflict retries, must finish or fail inside 180s. */
+export const SetupTimeoutMs = 180 * Second;
+
 const logger = new Logger('SetupOnBoot');
 
-const memory: {flag?: boolean; version?: string} = {};
+export type SetupOnBootStore = {
+	readFlag(): Promise<boolean>;
+	writeFlag(value: boolean): Promise<void>;
+	readVersion(): Promise<string | undefined>;
+	writeVersion(version: string): Promise<void>;
+};
 
-function databaseUrl(): string | undefined {
+let injectedStore: SetupOnBootStore | undefined;
+
+/** Tests inject a store. Production reads and writes the Realtime Database. */
+export function setSetupOnBootStore(store: SetupOnBootStore | undefined): void {
+	injectedStore = store;
+}
+
+function requireDatabaseUrl(): string {
+	let url: unknown;
 	try {
-		const url = ModuleBE_Firebase.createAdminSession().app.options.databaseURL;
-		return typeof url === 'string' && url.length > 0 ? url : undefined;
-	} catch {
-		return undefined;
+		url = ModuleBE_Firebase.createAdminSession().app.options.databaseURL;
+	} catch (e: unknown) {
+		throw new ImplementationMissingException('Project setup on boot needs a Realtime Database URL', e instanceof Error ? e : undefined);
 	}
+
+	if (typeof url !== 'string' || url.length === 0)
+		throw new ImplementationMissingException('Project setup on boot needs a Realtime Database URL');
+
+	return url;
 }
 
 function flagRef() {
+	requireDatabaseUrl();
 	return ModuleBE_Firebase.createModuleStateFirebaseRef<boolean>(ModuleBE_ActionProcessor, Path_RunSetupOnBoot);
 }
 
 function versionRef() {
+	requireDatabaseUrl();
 	return ModuleBE_Firebase.createModuleStateFirebaseRef<string>(ModuleBE_ActionProcessor, Path_SetupCompletedVersion);
 }
 
-export async function readRunSetupOnBootFlag(): Promise<boolean> {
-	if (!databaseUrl())
-		return memory.flag === true;
+const rtdbStore: SetupOnBootStore = {
+	async readFlag() {
+		return (await flagRef().get()) === true;
+	},
+	async writeFlag(value: boolean) {
+		await flagRef().set(value);
+	},
+	async readVersion() {
+		const version = await versionRef().get();
+		return typeof version === 'string' && version.length > 0 ? version : undefined;
+	},
+	async writeVersion(version: string) {
+		await versionRef().set(version);
+	},
+};
 
-	return (await flagRef().get()) === true;
+function store(): SetupOnBootStore {
+	return injectedStore ?? rtdbStore;
+}
+
+export async function readRunSetupOnBootFlag(): Promise<boolean> {
+	return store().readFlag();
 }
 
 export async function writeRunSetupOnBootFlag(value: boolean): Promise<void> {
-	if (!databaseUrl()) {
-		memory.flag = value;
-		return;
-	}
-
-	await flagRef().set(value);
+	await store().writeFlag(value);
 }
 
 export async function readSetupCompletedVersion(): Promise<string | undefined> {
-	if (!databaseUrl())
-		return memory.version;
-
-	const version = await versionRef().get();
-	return typeof version === 'string' && version.length > 0 ? version : undefined;
+	return store().readVersion();
 }
 
 export async function writeSetupCompletedVersion(version: string): Promise<void> {
-	if (!databaseUrl()) {
-		memory.version = version;
-		return;
+	await store().writeVersion(version);
+}
+
+const withSetupTimeout = async <T>(work: Promise<T>): Promise<T> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new BadImplementationException(`Project setup did not finish within ${SetupTimeoutMs / Second} seconds`)), SetupTimeoutMs);
+	});
+	try {
+		return await Promise.race([work, timeout]);
+	} finally {
+		if (timer)
+			clearTimeout(timer);
 	}
-
-	await versionRef().set(version);
-}
-
-/** Test helper. Unit tests have no Realtime Database URL, so the boot state lives in memory. */
-export function resetSetupOnBootMemory(): void {
-	delete memory.flag;
-	delete memory.version;
-}
+};
 
 /**
  * Boot setup. Runs when `run-setup-on-boot` is true, or when the last completed
  * version differs from `currentVersion`. The manual `setup-project` action does
  * not use this gate. Success saves the version and clears the flag. Failure
- * leaves both as they were.
+ * leaves both as they were. Boot setup must finish or fail within 180 seconds.
  */
 export async function runSetupOnBoot(currentVersion: string): Promise<void> {
 	const flag = await readRunSetupOnBootFlag();
@@ -89,7 +121,7 @@ export async function runSetupOnBoot(currentVersion: string): Promise<void> {
 	}
 
 	logger.logInfo(`setupOnBoot=run, version=${currentVersion}`);
-	await runProjectSetup();
+	await withSetupTimeout(runProjectSetup());
 	await writeSetupCompletedVersion(currentVersion);
 	await writeRunSetupOnBootFlag(false);
 }

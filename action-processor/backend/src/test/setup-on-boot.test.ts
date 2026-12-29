@@ -10,13 +10,36 @@ import {graph_ProjectSetup, RAD_SetupProject, setProjectSetupRoots} from '../mai
 import {
 	readRunSetupOnBootFlag,
 	readSetupCompletedVersion,
-	resetSetupOnBootMemory,
 	runSetupOnBoot,
+	setSetupOnBootStore,
 	writeRunSetupOnBootFlag,
 	writeSetupCompletedVersion,
+	type SetupOnBootStore,
 } from '../main/setup-on-boot.js';
 
 const Key_Boot = asDispatchKey('test.boot-setup');
+
+const memory: {flag?: boolean; version?: string} = {};
+
+const memoryStore: SetupOnBootStore = {
+	async readFlag() {
+		return memory.flag === true;
+	},
+	async writeFlag(value: boolean) {
+		memory.flag = value;
+	},
+	async readVersion() {
+		return memory.version;
+	},
+	async writeVersion(version: string) {
+		memory.version = version;
+	},
+};
+
+function resetMemoryStore(): void {
+	delete memory.flag;
+	delete memory.version;
+}
 
 describe('Project setup on boot', () => {
 	const calls: string[] = [];
@@ -35,7 +58,8 @@ describe('Project setup on boot', () => {
 	beforeEach(() => {
 		calls.length = 0;
 		failNext = false;
-		resetSetupOnBootMemory();
+		resetMemoryStore();
+		setSetupOnBootStore(memoryStore);
 		graph_ProjectSetup.clear();
 
 		class Module_Boot {
@@ -54,7 +78,8 @@ describe('Project setup on boot', () => {
 	afterEach(() => {
 		setProjectSetupRoots();
 		graph_ProjectSetup.clear();
-		resetSetupOnBootMemory();
+		setSetupOnBootStore(undefined);
+		resetMemoryStore();
 	});
 
 	it('runs setup when the flag is true, then clears the flag and saves the version', async () => {
@@ -109,5 +134,18 @@ describe('Project setup on boot', () => {
 
 		await RAD_SetupProject.processor!(new Logger('setup-on-boot-test'));
 		expect(calls).to.deep.equal(['setup']);
+	});
+
+	it('throws when there is no Realtime Database URL and no injected store', async () => {
+		setSetupOnBootStore(undefined);
+
+		let error: unknown;
+		try {
+			await readRunSetupOnBootFlag();
+		} catch (e: unknown) {
+			error = e;
+		}
+
+		expect((error as Error).message).to.equal('Project setup on boot needs a Realtime Database URL');
 	});
 });

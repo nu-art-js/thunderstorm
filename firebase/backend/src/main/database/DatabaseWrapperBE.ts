@@ -1,7 +1,7 @@
 /*
  * Firebase is a simpler Typescript wrapper to all of firebase services.
  *
- * Copyright (C) 2020 Adam van der Kruk aka TacB0sS
+ * Copyright (C) 2026 Adam van der Kruk aka TacB0sS
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -47,14 +47,10 @@ export class DatabaseWrapperBE
 
 	public async get<T>(path: string, fallbackValue?: T): Promise<T> {
 		const snapshot = await this.getRef(path).once('value');
-		let toRet = fallbackValue;
-		if (snapshot)
-			toRet = snapshot.val() as T;
+		if (!snapshot.exists())
+			return fallbackValue as T;
 
-		if (!toRet)
-			toRet = fallbackValue;
-
-		return toRet as T;
+		return snapshot.val() as T;
 	}
 
 	private getRef(path: string) {
