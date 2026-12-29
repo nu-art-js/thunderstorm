@@ -1035,11 +1035,10 @@ class ModuleBE_Permissions_Class
 	// --- Service account elevation ---
 
 	async runAsSystemContext<R>(extraSelfAccessIds: UniqueId[], action: () => Promise<R>): Promise<R> {
-		const accessIds = await this.materializeBootstrapAccessIds();
-		await this.mergeExpandedGroupAccess(accessIds, extraSelfAccessIds);
-
 		const memStorage = new MemStorage();
 		return memStorage.init(async () => {
+			const accessIds = await this.materializeBootstrapAccessIds();
+			await this.mergeExpandedGroupAccess(accessIds, extraSelfAccessIds);
 			MemKey_ServiceAccountId.set(ServiceAccountId_Bootstrap);
 			MemKey_UserScopePermissions.set(this.resolveBootstrapScopes());
 			MemKey_UserAccessIds.set(accessIds);
@@ -1076,12 +1075,12 @@ class ModuleBE_Permissions_Class
 			: saConfig.scopes;
 
 		const personalGroupId = hashToUniqueId<DatabaseDef_AccessGroup['dbKey']>(saId);
-		const accessIds = saId === ServiceAccountId_Bootstrap
-			? await this.materializeBootstrapAccessIds()
-			: await this.resolveSAAccessIds(personalGroupId, saConfig.accessIdCache);
-
 		const memStorage = new MemStorage();
 		return memStorage.init(async () => {
+			const accessIds = saId === ServiceAccountId_Bootstrap
+				? await this.materializeBootstrapAccessIds()
+				: await this.resolveSAAccessIds(personalGroupId, saConfig.accessIdCache);
+
 			MemKey_ServiceAccountId.set(saId);
 			MemKey_UserScopePermissions.set(scopes);
 			MemKey_UserAccessIds.set(accessIds);
