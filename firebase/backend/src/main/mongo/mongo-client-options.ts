@@ -20,7 +20,7 @@ export const MongoTimeoutDefaults = Object.freeze({
 	 */
 	serverSelectionTimeoutMS: 30_000,
 	/** A pooled connection must be free within this time. */
-	waitQueueTimeoutMS: 10_000,
+	waitQueueTimeoutMS: 30_000,
 	/** A reply must arrive within this time. Longer than any legitimate single command. */
 	socketTimeoutMS: 60_000,
 });
