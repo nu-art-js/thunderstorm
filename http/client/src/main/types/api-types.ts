@@ -4,9 +4,10 @@
  * Licensed under the Apache License, Version 2.0
  */
 
-export {
+export {HttpMethod} from '@nu-art/api-types';
+
+export type {
 	GeneralApi,
-	HttpMethod,
 	HttpMethod_Query,
 	HttpMethod_Body,
 	HttpMethod_Empty,

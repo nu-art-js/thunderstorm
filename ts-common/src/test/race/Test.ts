@@ -1,4 +1,3 @@
-import {randomBytes} from 'crypto';
 import {generateHex, StaticLogger, TypedMap} from '../../main/index.js';
 
 
@@ -21,7 +20,7 @@ function testObjectPerformance(array: string[]) {
 
 
 	for (let i = 0; i < 1000000; i++) {
-		const found = obj[array[i]];
+		obj[array[i]];
 	}
 
 
@@ -45,7 +44,7 @@ function testMapPerformance(array: string[]) {
 
 
 	for (let i = 0; i < 1000000; i++) {
-		const found = map.get(array[i]);
+		map.get(array[i]);
 	}
 
 	for (let i = 0; i < 1000000; i++) {

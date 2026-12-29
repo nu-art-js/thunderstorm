@@ -13,6 +13,7 @@ import {MemKey_HttpRawResponse, MemKey_HttpResponse} from '@nu-art/http-server';
 import type {OAuthClientRegistrationResponse, OAuthServerMetadata} from '@nu-art/oauth-shared';
 import {ModuleBE_OAuthClientDB} from '../main/modules/ModuleBE_OAuthClientDB.js';
 import {ModuleBE_OAuthServer} from '../main/modules/ModuleBE_OAuthServer.js';
+import {ModuleBE_OAuthSigningKeyDB} from '../main/modules/ModuleBE_OAuthSigningKeyDB.js';
 import {asSystem, ModuleBE_DocumentAccess} from '@nu-art/document-access-backend';
 
 const TEST_MONGO_DB = 'oauth-dcr-scopes-test';
@@ -43,7 +44,7 @@ const mongoConfig = {
 };
 
 // ModuleBE_DocumentAccess connects the strict stamp check, so nothing here may rely on a missing context.
-const stormModules = [ModuleBE_OAuthClientDB, ModuleBE_OAuthServer, ModuleBE_DocumentAccess];
+const stormModules = [ModuleBE_OAuthSigningKeyDB, ModuleBE_OAuthClientDB, ModuleBE_OAuthServer, ModuleBE_DocumentAccess];
 
 const clearClients = async () => {
 	await ModuleBE_OAuthClientDB.collection.delete.yes.iam.sure.iwant.todelete.the.collection.delete();

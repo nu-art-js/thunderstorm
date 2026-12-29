@@ -1,6 +1,6 @@
-import {filterDuplicates, generateArray, sleep} from '../../main/index.js';
+import {generateArray, sleep} from '../../main/index.js';
 import {QueueItem, QueueV2} from '../../main/utils/queue-v2.js';
-import {TestModel, defaultTestProcessor, DefaultTestProcessor} from '@nu-art/testalot';
+import {TestModel, DefaultTestProcessor} from '@nu-art/testalot';
 
 type Input<T = any> = {
 	filter?: (number: Readonly<QueueItem<number, any>>[]) => Readonly<QueueItem<number, any>>[]
@@ -11,7 +11,7 @@ type Input<T = any> = {
 
 export type TestCase_Queue = TestModel<Input, any>;
 
-const queueProcessor: DefaultTestProcessor<undefined, any> = async (promisedResult, expectedResult, error) => {
+export const queueProcessor: DefaultTestProcessor<undefined, any> = async (promisedResult, expectedResult, error) => {
 	// The test function returns undefined, so we just wait for it to complete
 	await promisedResult;
 	// No result validation needed for queue test

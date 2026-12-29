@@ -96,6 +96,7 @@ export class Storm
 		const active = this.resolveActiveFunction();
 		if (active)
 			this.logInfo(`Starting function ${active.getName()}`);
+		await this.prepareMongoBoot();
 		if (active && typeof active.serve === 'function')
 			await active.serve(httpServer.getPort());
 		else

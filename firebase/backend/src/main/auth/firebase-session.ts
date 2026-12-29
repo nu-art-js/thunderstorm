@@ -220,7 +220,7 @@ export abstract class FirebaseSession<Config>
 	/**
 	 * Does not call `client.connect()`: with credentials it checks out a connection under waitQueueTimeoutMS, and on a cold
 	 * container that checkout times out and the driver closes the topology. The first call connects without that checkout;
-	 * the boot's ensureIndices makes that call, so the pool fills to minPoolSize during boot.
+	 * boot's `awaitMongoReady` ping makes that call, then indexes run, then the app listens.
 	 */
 	private createMongoClient(url: string): MongoClient {
 		const client = new MongoClient(url, mongoClientOptions(url, FirebaseSession.mongoClientSettingsResolver?.(this.firebaseAppName)));

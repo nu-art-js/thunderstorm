@@ -48,10 +48,11 @@ export class StormTest {
 
 	async init() {
 		// Every test case builds a Storm on the one HTTP server of the process, and a route can be added to it only once.
-		new Storm({rootLiveliness: false, envKey: 'local', pathToDefaultConfig: '_config/default', pathToEnvOverrideConfig: '_config/test'})
+		const storm = new Storm({rootLiveliness: false, envKey: 'local', pathToDefaultConfig: '_config/default', pathToEnvOverrideConfig: '_config/test'})
 			.addModulePack(this.testConfig.modules)
-			.setConfig({...this.testConfig.config, isDebug: true})
-			.init();
+			.setConfig({...this.testConfig.config, isDebug: true});
+		storm.init();
+		await storm.prepareMongoBoot();
 		return this;
 	}
 
@@ -63,7 +64,13 @@ export class StormTest {
 
 export const stormTester = async <TestCase extends TestModel<any, any>>(stormTestInput: StormTestInput, testCaseRunner: () => Promise<void>) => {
 	const stormTest = new StormTest({modules: stormTestInput.modules, config: stormTestInput.config ?? {}});
-	await stormTest.init();
+	try {
+		await stormTest.init();
+	} catch (error) {
+		await stormTest.cleanup();
+		throw error;
+	}
+
 	await new MemStorage().init(async () => {
 		try {
 			await stormTestInput.before?.();

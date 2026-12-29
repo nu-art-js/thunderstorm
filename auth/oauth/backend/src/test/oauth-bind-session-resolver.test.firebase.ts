@@ -7,6 +7,7 @@
 import {expect} from 'chai';
 import {stormTester, type StormTestInput} from '@nu-art/storm-testalot';
 import {ModuleBE_OAuthServer} from '../main/modules/ModuleBE_OAuthServer.js';
+import {ModuleBE_OAuthSigningKeyDB} from '../main/modules/ModuleBE_OAuthSigningKeyDB.js';
 
 const DEFAULT_MONGO_PORT = 27019;
 
@@ -17,7 +18,7 @@ const resolveMongoUrl = () => {
 };
 
 const stormTest = (bindSessionUserResolver: boolean): StormTestInput => ({
-	modules: [ModuleBE_OAuthServer],
+	modules: [ModuleBE_OAuthSigningKeyDB, ModuleBE_OAuthServer],
 	config: {
 		ModuleBE_Firebase: {
 			mongo: {

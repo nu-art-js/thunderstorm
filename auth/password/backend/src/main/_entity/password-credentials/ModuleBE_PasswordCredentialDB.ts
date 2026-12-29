@@ -1,4 +1,5 @@
-import {ModuleBE_BaseDB} from '@nu-art/db-api-backend';
+import {ModuleBE_BaseDB, trackBackground} from '@nu-art/db-api-backend';
+import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
 import {DatabaseDef_PasswordCredentials, DB_PasswordCredentials, DBDef_PasswordCredentials, UI_PasswordCredentials} from '@nu-art/password-auth-shared';
 import {OnDispatch} from '@nu-art/ts-common';
 import {DispatchKey_AccountPasswordCredentials, graph_OnAccountDeleted, ModuleBE_AccountDB, type OnAccountDeleted} from '@nu-art/user-account-backend';
@@ -23,7 +24,7 @@ export class ModuleBE_PasswordCredentialDB_Class
 	async init() {
 		super.init();
 		ModuleBE_Permissions.setAccessContextResolver(this, item => this.accessForAccount(item.accountId));
-		await this.migrateFromAccounts();
+		trackBackground(this.migrateFromAccounts());
 	}
 
 	/**
@@ -77,6 +78,7 @@ export class ModuleBE_PasswordCredentialDB_Class
 
 	/** Start-up work: no person is signed in, and it reads every account. */
 	private async migrateFromAccounts() {
+		await ModuleBE_Firebase.awaitMongoReady();
 		await asSystem(() => this.moveLegacyPasswords());
 	}
 
