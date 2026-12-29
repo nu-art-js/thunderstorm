@@ -40,6 +40,7 @@ export abstract class BaseStorm
 	private override: TS_Object = {};
 	private postBuildActions: AsyncVoidFunction[] = [];
 	private postBuildPrerequisites: AsyncVoidFunction[] = [];
+	private preListenActions: AsyncVoidFunction[] = [];
 	readonly isDebug = false;
 
 	constructor(config: StormConfig | string) {
@@ -117,6 +118,20 @@ export abstract class BaseStorm
 		this.postBuildPrerequisites.push(func);
 		return this;
 	};
+
+	/**
+	 * Work that runs after `prepareMongoBoot` and before the HTTP port opens.
+	 * A throw fails launch. Post-build actions stay after listen.
+	 */
+	public addPreListenAction = (func: AsyncVoidFunction) => {
+		this.preListenActions.push(func);
+		return this;
+	};
+
+	async runPreListenActions() {
+		for (const action of this.preListenActions)
+			await action();
+	}
 
 	/**
 	 * Live Mongo boot: primary ping, then indexes, then any other tracked init work.

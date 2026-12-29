@@ -5,7 +5,7 @@
  */
 
 import {ActionDeclaration} from './types.js';
-import {BadImplementationException, GraphDispatcher, Logger, Minute, type DispatchKey} from '@nu-art/ts-common';
+import {BadImplementationException, GraphDispatcher, Logger, Second, type DispatchKey} from '@nu-art/ts-common';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
 import {retryOnConflict} from '@nu-art/db-api-backend';
 import {asCallerOrSystem} from '@nu-art/document-access-backend';
@@ -22,8 +22,9 @@ export const graph_ProjectSetup = new GraphDispatcher<OnProjectSetupAction, '__o
 
 const projectSetupRoots: DispatchKey[] = [];
 
-/** Setup runs while the server already answers people, and a failed setup ends the process. */
-const KeepTryingSetupMs = 5 * Minute;
+/** Cloud Run kills a start at 240s. Setup, including conflict retries, must finish or fail inside 180s. */
+export const SetupTimeoutMs = 180 * Second;
+const KeepTryingSetupMs = SetupTimeoutMs;
 
 /**
  * The app's root setup action(s). Project setup runs only these and their transitive dependencies.
@@ -44,10 +45,23 @@ const Action_SetupProject = async (logger: Logger) => {
 
 		logger.logInfoBold(`SetupProject actions from: [${projectSetupRoots.join(', ')}]`);
 		// Every action may run again, so a person who signs up meanwhile makes setup start over instead of fail.
-		await retryOnConflict(() => asCallerOrSystem(() => graph_ProjectSetup.dispatchFrom(projectSetupRoots)), KeepTryingSetupMs);
+		await withSetupTimeout(retryOnConflict(() => asCallerOrSystem(() => graph_ProjectSetup.dispatchFrom(projectSetupRoots)), KeepTryingSetupMs));
 
 		logger.logInfo('Project Setup Completed!');
 	});
+};
+
+const withSetupTimeout = async <T>(work: Promise<T>): Promise<T> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new BadImplementationException(`Project setup did not finish within ${SetupTimeoutMs / Second} seconds`)), SetupTimeoutMs);
+	});
+	try {
+		return await Promise.race([work, timeout]);
+	} finally {
+		if (timer)
+			clearTimeout(timer);
+	}
 };
 
 const logger_SetupProject = new Logger('SetupProject');

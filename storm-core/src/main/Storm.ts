@@ -64,7 +64,7 @@ export class Storm
 			.then(() => this.logInfo('Server Started!!'))
 			.catch(reason => {
 				this.logError('failed to launch server', String(reason));
-				throw reason;
+				process.exit(1);
 			});
 
 		return this.functions.reduce<Record<string, unknown>>((toRet, fn) => {
@@ -97,6 +97,7 @@ export class Storm
 		if (active)
 			this.logInfo(`Starting function ${active.getName()}`);
 		await this.prepareMongoBoot();
+		await this.runPreListenActions();
 		if (active && typeof active.serve === 'function')
 			await active.serve(httpServer.getPort());
 		else
