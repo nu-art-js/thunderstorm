@@ -92,7 +92,7 @@ const createAccount = (type: typeof AccountType_User | typeof AccountType_Servic
 describe('Default group membership', () => {
 	beforeEach(() => ModuleBE_BaseDB.setMongoDbName(TEST_MONGO_DB));
 
-	it('registration does not join the new user to Default', async () => {
+	it('registration and login join a user to Default, and leave a service account out', async () => {
 		await stormTester(StormTest_DefaultGroupMembership, async () => {
 			const mongo = await ModuleBE_Firebase.createAdminSession().getMongoClient();
 			await mongo.db(TEST_MONGO_DB).dropDatabase();
@@ -101,8 +101,16 @@ describe('Default group membership', () => {
 			const account = await createAccount(AccountType_User, 'register');
 			await ModuleBE_Permissions.__onNewUserRegistered(account);
 
-			const defaultGroup = await readGroup(GroupId_AppDefault);
-			expect(defaultGroup?.members, 'registration leaves Default for project setup').to.not.include(personalId(account._id));
+			const returning = await createAccount(AccountType_User, 'login');
+			await ModuleBE_Permissions.__onUserLogin(returning);
+			await ModuleBE_Permissions.__onUserLogin(returning);
+			const service = await createAccount(AccountType_Service, 'service');
+			await ModuleBE_Permissions.ensureAccountPermissionIdentity(service);
+
+			const members = (await readGroup(GroupId_AppDefault))?.members ?? [];
+			expect(members, 'registration joins Default').to.include(personalId(account._id));
+			expect(members.filter(id => id === personalId(returning._id)), 'login joins Default once').to.have.length(1);
+			expect(members, 'a service account stays out').to.not.include(personalId(service._id));
 		});
 	});
 

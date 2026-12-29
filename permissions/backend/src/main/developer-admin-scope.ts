@@ -15,11 +15,15 @@ export function developerRunActionsScopeId() {
 }
 
 /**
- * The scope values register/login assert so a session can execute setup.
+ * The scope values register/login assert on Permissions Admin so an admin session can execute setup.
+ * Setup elevates to the bootstrap service account, and that needs service-account:run.
  * Not the full Permissions Admin catalog — that is project setup.
  */
 export function setupEnablerScopeValues(): {key: string; value: string}[] {
-	return [{key: PermissionScope_Developer.key, value: 'run-actions'}];
+	return [
+		{key: PermissionScope_Developer.key, value: 'run-actions'},
+		{key: PermissionScope_ServiceAccount.key, value: 'run'},
+	];
 }
 
 export function setupEnablerScopeEntries() {

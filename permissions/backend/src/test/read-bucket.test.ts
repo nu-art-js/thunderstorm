@@ -102,6 +102,7 @@ describe('Read bucket', () => {
 		const original = {
 			run: mod.runAsServiceAccount,
 			refresh: mod.scheduleAccountPermissionsRefresh,
+			additional: mod.resolveAdditionalGroupMemberships,
 			query: groups.query,
 			set: groups.set,
 			create: groups.create,
@@ -120,17 +121,19 @@ describe('Read bucket', () => {
 			if (id === GroupId_ReadBucket)
 				return opts.missingReadBucket ? undefined : harness.group;
 			if (id === GroupId_AppDefault)
-				return harness.defaultGroup;
+				return harness.groups.get(id) ?? harness.defaultGroup;
 			return harness.groups.get(id);
 		};
 		mod.runAsServiceAccount = async (id: string, action: () => Promise<unknown>) => {
 			harness.ranAs.push(id);
-			return action();
+			return new MemStorage().init(action);
 		};
 		mod.scheduleAccountPermissionsRefresh = async () => {};
+		mod.resolveAdditionalGroupMemberships = async () => {};
 		groups.query = {
 			unique: lookup,
 			uniqueUnmanipulated: lookup,
+			uniqueAssert: lookup,
 			where: async () => [harness.group, harness.defaultGroup, ...harness.groups.values()],
 			all: async (ids: string[]) => ids.map(id => harness.groups.get(id)).filter(Boolean),
 		};
@@ -149,7 +152,7 @@ describe('Read bucket', () => {
 			},
 		};
 		scopes.set = {all: async (items: unknown[]) => items};
-		scopes.query = {all: async () => []};
+		scopes.query = {all: async () => [], uniqueUnmanipulated: async () => undefined};
 		perms.query = {all: async () => []};
 		perms.set = {all: async (items: unknown[]) => items};
 		try {
@@ -157,6 +160,7 @@ describe('Read bucket', () => {
 		} finally {
 			mod.runAsServiceAccount = original.run;
 			mod.scheduleAccountPermissionsRefresh = original.refresh;
+			mod.resolveAdditionalGroupMemberships = original.additional;
 			groups.query = original.query;
 			groups.set = original.set;
 			groups.create = original.create;
@@ -187,12 +191,12 @@ describe('Read bucket', () => {
 		}
 	});
 
-	it('registration creates an empty read bucket and does not join Default', () => withStubs(async harness => {
+	it('registration joins Default once and leaves the read bucket empty', () => withStubs(async harness => {
 		setProjectSetupRoots(DispatchKey_PermissionsReadBucket);
 		await ModuleBE_Permissions.__onNewUserRegistered({_id: 'account-1', type: 'user'} as never);
 		await ModuleBE_Permissions.__onNewUserRegistered({_id: 'account-1', type: 'user'} as never);
 		expect(harness.ranAs.every(id => id === ServiceAccountId_Bootstrap)).to.equal(true);
-		expect(harness.defaultGroup.members).to.deep.equal([]);
+		expect(harness.groups.get(GroupId_AppDefault)?.members).to.deep.equal([stringToUniqueId('account-1')]);
 		expect(harness.group.members).to.deep.equal([]);
 		expect(harness.groups.has(stringToUniqueId('account-1'))).to.equal(true);
 		expect(harness.groups.has(GroupId_BootstrapServiceAccount)).to.equal(true);
@@ -202,16 +206,17 @@ describe('Read bucket', () => {
 	it('registration still leaves the read bucket empty when the roots do not reach it', () => withStubs(async harness => {
 		setProjectSetupRoots(DispatchKey_PermissionsGroups);
 		await ModuleBE_Permissions.__onNewUserRegistered({_id: 'account-1', type: 'user'} as never);
-		expect(harness.defaultGroup.members).to.deep.equal([]);
+		expect(harness.groups.get(GroupId_AppDefault)?.members).to.deep.equal([stringToUniqueId('account-1')]);
 		expect(harness.group.members).to.deep.equal([]);
 	}));
 
-	it('the first admin creates a missing read bucket with no members', () => withStubs(async harness => {
-		await ModuleBE_Permissions.__onNewUserRegistered({_id: 'account-1', type: 'user'} as never);
+	it('an admin login creates a missing read bucket with no members', () => withStubs(async harness => {
+		harness.groups.set(GroupId_PermissionsAdmin, {_id: GroupId_PermissionsAdmin, members: [stringToUniqueId('account-1')]});
+		await ModuleBE_Permissions.__onUserLogin({_id: 'account-1', type: 'user'} as never);
 		const created = harness.groups.get(GroupId_ReadBucket);
 		expect(created, 'the read bucket is created').to.exist;
 		expect(created?.members).to.deep.equal([]);
-		expect(harness.defaultGroup.members).to.deep.equal([]);
+		expect(harness.groups.get(GroupId_AppDefault)?.members).to.deep.equal([stringToUniqueId('account-1')]);
 	}, {missingReadBucket: true}));
 
 	it('attachReadBucket puts the group on the caller without duplicating it', () => {

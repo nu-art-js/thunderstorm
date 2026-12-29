@@ -63,8 +63,8 @@ describe('developer admin scope', () => {
 		expect(entries).to.include(permissionScopeId('service-account', 'run'));
 	});
 
-	it('login and register assert only run-actions, not the rest of the admin catalog', () => {
-		expect(setupEnablerScopeEntries()).to.deep.equal([runId]);
+	it('login and register assert only what running setup needs, not the rest of the admin catalog', () => {
+		expect(setupEnablerScopeEntries()).to.deep.equal([runId, permissionScopeId('service-account', 'run')]);
 		expect(setupEnablerScopeEntries()).to.not.include(permissionScopeId(PermissionScope_Collection.key, 'upgrade'));
 		expect(permissionsAdminScopeEntries().length).to.be.greaterThan(setupEnablerScopeEntries().length);
 	});
