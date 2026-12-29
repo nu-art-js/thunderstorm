@@ -26,11 +26,11 @@ export type AccessContextResolver<Database extends DB_Prototype = DB_Prototype> 
 
 const documentAccessBypassed = (): boolean => !!MemStorage.getStore() && MemKey_DocumentAccessBypass.get(false);
 
-/** Always strict: work without a person or the system context is refused, never let through. */
+/** Always strict: work without group ids is refused, never let through. */
 function assertAccessIds(dbKey: string, operation: 'read' | 'write' | 'delete'): ScopedAccessIds {
 	const scopedDict = contextAccessIds();
 	if (!scopedDict)
-		throw HttpCodes._4XX.FORBIDDEN('No access context', `Refused a ${operation} of '${dbKey}': no group ids are set. Load the caller's groups first, or run it inside asSystem(...)`);
+		throw HttpCodes._4XX.FORBIDDEN('No access context', `Refused a ${operation} of '${dbKey}': no group ids are set. Load the caller's groups first.`);
 
 	return scopedDict;
 }

@@ -34,10 +34,8 @@ export const contextAccessIds = (): ScopedAccessIds | undefined =>
 export const isSystemAccess = (): boolean => contextAccessIds() === SystemAccessIds;
 
 /**
- * Work that belongs to no person. It reads and changes every document.
- * A new document gets the stamp of its collection's rule. Without a rule it is sealed: only the system reaches it.
- * The action runs in its own context, so a MemKey it sets does not reach the caller.
- * Example: finding the session of a request, before anyone knows who the person is.
+ * Marks this context as system access. A new document gets the stamp of its collection's rule.
+ * Without a rule it is sealed. The action runs in its own context, so a MemKey it sets does not reach the caller.
  */
 export async function asSystem<R>(action: () => Promise<R>): Promise<R> {
 	return new MemStorage().init(async () => {
@@ -47,8 +45,8 @@ export async function asSystem<R>(action: () => Promise<R>): Promise<R> {
 }
 
 /**
- * For code that runs both before and after sign-in. A caller keeps their own access. Without one it runs as the system.
- * Example: a session is saved during a password login (nobody is known yet) and when a signed-in person changes their password.
+ * A caller keeps their own access. Without a caller this falls through to system access.
+ * Do not use this to read or write when group ids are missing.
  */
 export async function asCallerOrSystem<R>(action: () => Promise<R>): Promise<R> {
 	return contextAccessIds() ? action() : asSystem(action);
