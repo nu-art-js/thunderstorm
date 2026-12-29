@@ -140,6 +140,7 @@ export const PermissionsInfraGroupIds: Record<keyof DocumentAccessInner, Databas
 const dispatcher_resolveAdditionalGroupMemberships = new Dispatcher<ResolveAdditionalGroupMemberships, '__resolveAdditionalGroupMemberships'>('__resolveAdditionalGroupMemberships');
 const dispatcher_collectDefaultScopeValues = new Dispatcher<CollectDefaultScopeValues, '__collectDefaultScopeValues'>('__collectDefaultScopeValues');
 
+export const DispatchKey_PermissionsInfra = asDispatchKey('setup.permissions-infra');
 export const DispatchKey_PermissionsGroups = asDispatchKey('setup.permissions-groups');
 export const DispatchKey_PermissionsReadBucket = asDispatchKey('setup.permissions-read-bucket');
 export const ActionKey_PermissionsDefaultMembers = 'permissions-default-members';
@@ -449,7 +450,6 @@ class ModuleBE_Permissions_Class
 			this.logDebug('[FIRST_USER] bootstrap: starting ensureDefinedGroups');
 			await this.ensureBootstrapSAAccessGroup();
 			await this.ensureServiceAccountAccessGroups();
-			await this.ensurePermissionsInfraAccessGroups();
 			await this.ensureScopeEntities();
 			await this.ensureDefaultGroup();
 			await this.ensurePermissionsAdminGroup();
@@ -1523,8 +1523,14 @@ class ModuleBE_Permissions_Class
 
 	// --- Bootstrap: sync personal groups for existing accounts ---
 
-	/** Setup action: bootstrap SA, infra, scope, default, admin and app-defined groups; personal groups; every user in Default; recompute. Idempotent. */
-	@OnDispatch(graph_ProjectSetup, {key: DispatchKey_PermissionsGroups})
+	/** Setup action: the four permissions-infra groups exist, and Permissions Admin is a member of each. */
+	@OnDispatch(graph_ProjectSetup, {key: DispatchKey_PermissionsInfra})
+	async setupPermissionsInfra(): Promise<void> {
+		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.ensurePermissionsInfraAccessGroups());
+	}
+
+	/** Setup action: bootstrap SA leftover-reader, other SA groups, scopes, Default, admin catalog, app-defined groups; personal groups; every user in Default; recompute. Idempotent. Infra is setup.permissions-infra. */
+	@OnDispatch(graph_ProjectSetup, {key: DispatchKey_PermissionsGroups, runAfter: [DispatchKey_PermissionsInfra]})
 	async setupPermissionsGroups(): Promise<void> {
 		await this.ensureDefinedGroups();
 	}

@@ -9,7 +9,7 @@ import {ModuleBE_PermissionScopeDB} from '../main/_entity/permission-scope/Modul
 import {ModuleBE_UserPermissionsDB} from '../main/_entity/user-permissions/ModuleBE_UserPermissionsDB.js';
 import {ModuleBE_PermissionsAssert} from '../main/modules/ModuleBE_PermissionsAssert.js';
 import {MemKey_UserAccessIds} from '../main/consts.js';
-import {GroupId_AppDefault, GroupId_BootstrapServiceAccount, GroupId_PermissionsAdmin, ModuleBE_Permissions, DispatchKey_PermissionsGroups, DispatchKey_PermissionsReadBucket, ServiceAccountId_Bootstrap} from '../main/index.js';
+import {GroupId_AppDefault, GroupId_BootstrapServiceAccount, GroupId_PermissionsAdmin, ModuleBE_Permissions, DispatchKey_PermissionsGroups, DispatchKey_PermissionsInfra, DispatchKey_PermissionsReadBucket, ServiceAccountId_Bootstrap} from '../main/index.js';
 
 type Resolver = (item: { _id: string }) => { __access: Record<string, string[]> };
 
@@ -172,6 +172,16 @@ describe('Read bucket', () => {
 		setProjectSetupRoots(DispatchKey_PermissionsReadBucket);
 		try {
 			expect(graphReaches(DispatchKey_PermissionsGroups)).to.equal(true);
+			expect(graphReaches(DispatchKey_PermissionsInfra)).to.equal(true);
+		} finally {
+			setProjectSetupRoots();
+		}
+	});
+
+	it('the permission groups action depends on the permissions-infra action', () => {
+		setProjectSetupRoots(DispatchKey_PermissionsGroups);
+		try {
+			expect(graphReaches(DispatchKey_PermissionsInfra)).to.equal(true);
 		} finally {
 			setProjectSetupRoots();
 		}

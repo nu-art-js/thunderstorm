@@ -13,6 +13,7 @@ import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
 import {ModuleBE_AccountDB} from '@nu-art/user-account-backend';
 import {AccountType_User} from '@nu-art/user-account-shared';
 import {
+	AllDocumentAccessKeys,
 	GroupId_ReadBucket,
 	PermissionScope_Collection,
 	PermissionScope_Developer,
@@ -29,6 +30,7 @@ import {
 	GroupId_BootstrapServiceAccount,
 	GroupId_PermissionsAdmin,
 	ModuleBE_Permissions,
+	PermissionsInfraGroupIds,
 	RtdbKey_PromotePermissionsAdmin,
 	ServiceAccountId_Bootstrap,
 } from '../main/modules/ModuleBE_Permissions.js';
@@ -117,6 +119,10 @@ describe('Setup-enabler identity on register and login', () => {
 			expect(defaultGroup, 'Default is not created on register').to.not.exist;
 			expect(readBucket, 'the first admin creates the read bucket').to.exist;
 			expect(readBucket?.members ?? [], 'nobody is a read-bucket member').to.deep.equal([]);
+			for (const accessKey of AllDocumentAccessKeys) {
+				const infra = await readGroup(PermissionsInfraGroupIds[accessKey]);
+				expect(infra, `login does not create permissions-infra:${accessKey}`).to.not.exist;
+			}
 		});
 	});
 
@@ -181,6 +187,25 @@ describe('Setup-enabler identity on register and login', () => {
 
 			const admin = await readGroup(GroupId_PermissionsAdmin);
 			expect(admin?.members.filter(id => id === personalId(account._id)), 'one membership').to.have.length(1);
+		});
+	});
+
+	it('setup creates the four permissions-infra groups with Permissions Admin as member', async () => {
+		await stormTester(StormTest_SetupEnablerIdentity, async () => {
+			const mongo = await ModuleBE_Firebase.createAdminSession().getMongoClient();
+			await mongo.db(TEST_MONGO_DB).dropDatabase();
+
+			await ModuleBE_Permissions.setupPermissionsInfra();
+			await ModuleBE_Permissions.setupPermissionsInfra();
+
+			for (const accessKey of AllDocumentAccessKeys) {
+				const infra = await readGroup(PermissionsInfraGroupIds[accessKey]);
+				expect(infra, `permissions-infra:${accessKey} exists`).to.exist;
+				expect(infra?.type, `permissions-infra:${accessKey} is an entity group`).to.equal('entity');
+				expect(infra?.key, `permissions-infra:${accessKey} uses the permissions key`).to.equal('permissions');
+				expect(infra?.label, `permissions-infra:${accessKey} is labeled`).to.equal(`Permissions Infra ${accessKey}`);
+				expect(infra?.members, `Permissions Admin is a member of permissions-infra:${accessKey}`).to.deep.equal([GroupId_PermissionsAdmin]);
+			}
 		});
 	});
 
