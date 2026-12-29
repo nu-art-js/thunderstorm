@@ -17,7 +17,7 @@
  */
 
 import {AsyncVoidFunction, merge, Module, ModuleManager, TS_Object} from '@nu-art/ts-common';
-import {settleBackground} from '@nu-art/db-api-backend';
+import {drainBackground, ensureBootIndices} from '@nu-art/db-api-backend';
 import {DatabaseWrapperBE, ModuleBE_Firebase} from '@nu-art/firebase-backend';
 
 export type StormConfig = {
@@ -119,12 +119,21 @@ export abstract class BaseStorm
 	};
 
 	/**
-	 * Live post-build: Mongo primary, then the boot index burst, then registered
+	 * Live Mongo boot: primary ping, then indexes, then any other tracked init work.
+	 * Storm calls this before HTTP listen. Tests call it from StormTest.init.
+	 */
+	async prepareMongoBoot() {
+		await ModuleBE_Firebase.awaitMongoReady();
+		await ensureBootIndices();
+		await drainBackground();
+	}
+
+	/**
+	 * Live post-build: Mongo primary, indexes, tracked init work, then registered
 	 * prerequisites, then the actions. Tests call this to cover the live order.
 	 */
 	async runPostBuildActions() {
-		await ModuleBE_Firebase.awaitMongoReady();
-		await settleBackground();
+		await this.prepareMongoBoot();
 		for (const prerequisite of this.postBuildPrerequisites)
 			await prerequisite();
 

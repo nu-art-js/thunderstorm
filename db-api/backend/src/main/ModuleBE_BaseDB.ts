@@ -34,7 +34,6 @@ import {
 	UniqueId
 } from '@nu-art/ts-common';
 import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
-import {trackBackground} from './background-work.js';
 import {
 	CollectionActionType,
 	getActiveTransaction,
@@ -294,13 +293,6 @@ export abstract class ModuleBE_BaseDB<DatabaseProto extends DB_Prototype, Config
 		this.delete = wrapInTryCatch(this.collection.delete, 'delete');
 		if (this.collection instanceof MongoCollection && this.collection.patch)
 			this.patch = wrapInTryCatch(this.collection.patch as unknown as Callable, 'patch') as unknown as MongoCollection<DatabaseProto>['patch'];
-
-		if (this.collection instanceof MongoCollection) {
-			trackBackground(this.collection.ensureIndices().catch((e: unknown) => this.logError(`ensureIndices failed: ${e}`)));
-			const search = this.dbDef.atlasSearch;
-			if (search && search.length > 0)
-				trackBackground(this.collection.ensureSearchIndices(search).catch((e: unknown) => this.logWarning(`ensureSearchIndices failed: ${e}`)));
-		}
 	}
 
 	protected resolveCollection() {

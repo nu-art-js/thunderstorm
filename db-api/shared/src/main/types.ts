@@ -146,7 +146,7 @@ export type Database<Proto extends DB_Prototype> = {
 	versions: Proto['versions']['versions'];
 	/**
 	 * Ordinary index list for this entity. This is the only declaration.
-	 * Mongo collection init creates each entry with `createIndex`.
+	 * Boot creates each entry with `createIndex` after the Mongo primary is ready.
 	 * IndexedDB creates `keys` and `params` when the frontend db config carries this same list.
 	 */
 	indices?: Proto['indices'];

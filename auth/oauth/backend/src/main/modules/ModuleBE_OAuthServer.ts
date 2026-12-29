@@ -22,6 +22,7 @@ import type {DB_Session} from '@nu-art/user-account-shared';
 import {HttpCodes} from '@nu-art/api-types';
 import {trackBackground} from '@nu-art/db-api-backend';
 import {asSystem} from '@nu-art/document-access-backend';
+import {ModuleBE_Firebase} from '@nu-art/firebase-backend';
 
 type Config = {
 	issuer: string;
@@ -149,6 +150,7 @@ export class ModuleBE_OAuthServer_Class
 
 	private loadOrCreateSigningKey(): Promise<void> {
 		return new MemStorage().init(async () => {
+			await ModuleBE_Firebase.awaitMongoReady();
 			const alg = this.config.signingAlgorithm;
 			// NEVER USE THIS CALL WITHOUT USER EXPLICIT CONSENT.
 			// Why: boot, no user. The signing key must load even when no access ids exist yet.
