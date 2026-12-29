@@ -7,6 +7,6 @@ const runTestCase = (testCase: TestCase_Queue) => {
 
 describe('queue test', () => {
 	TestCases_Queue.forEach(testCase => {
-		it(testCase.description || 'queue', runTestCase(testCase)).timeout(100000);
+		it(typeof testCase.description === 'string' ? testCase.description : 'queue', runTestCase(testCase)).timeout(100000);
 	});
 });
