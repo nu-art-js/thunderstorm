@@ -22,3 +22,14 @@ export async function drainBackground(): Promise<void> {
 		await Promise.all(batch);
 	}
 }
+
+/**
+ * Wait until every tracked promise has settled. A rejection does not fail boot:
+ * BaseDB already logs ensureIndices failures and keeps the process running.
+ */
+export async function settleBackground(): Promise<void> {
+	while (pending.length > 0) {
+		const batch = pending.splice(0);
+		await Promise.allSettled(batch);
+	}
+}

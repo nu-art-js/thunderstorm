@@ -21,6 +21,7 @@
   "author": "TacB0sS",
   "dependencies": {
     "@nu-art/api-types": "?",
+    "@nu-art/db-api-backend": "?",
     "@nu-art/firebase-backend": "?",
     "@nu-art/http-server": "?",
     "@nu-art/ts-common": "?",

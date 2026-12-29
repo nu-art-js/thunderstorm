@@ -191,6 +191,18 @@ export abstract class FirebaseSession<Config>
 		});
 	}
 
+	/**
+	 * Resolves the client, then waits for a primary with one ping.
+	 * Does not call `client.connect()`: a cold checkout under waitQueueTimeoutMS closed the topology.
+	 * Throws when no primary appears within serverSelectionTimeoutMS.
+	 */
+	public async awaitMongoReady(): Promise<MongoClient> {
+		const client = await this.getMongoClient();
+		await client.db().command({ping: 1});
+		this.logInfo('MongoDB ready');
+		return client;
+	}
+
 	private mongoConnection(): LazyMongoConnection<MongoClient> {
 		if (!this.mongoLazy)
 			this.mongoLazy = new LazyMongoConnection(() => this.resolveMongoUrl(), url => this.createMongoClient(url));

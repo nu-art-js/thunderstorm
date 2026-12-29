@@ -17,6 +17,7 @@
  */
 
 import {AsyncVoidFunction, merge, Module, ModuleManager, TS_Object} from '@nu-art/ts-common';
+import {settleBackground} from '@nu-art/db-api-backend';
 import {DatabaseWrapperBE, ModuleBE_Firebase} from '@nu-art/firebase-backend';
 
 export type StormConfig = {
@@ -38,6 +39,7 @@ export abstract class BaseStorm
 	protected innerConfig: StormConfig;
 	private override: TS_Object = {};
 	private postBuildActions: AsyncVoidFunction[] = [];
+	private postBuildPrerequisites: AsyncVoidFunction[] = [];
 	readonly isDebug = false;
 
 	constructor(config: StormConfig | string) {
@@ -111,9 +113,22 @@ export abstract class BaseStorm
 		return this;
 	};
 
-	protected async runPostBuildActions() {
-		for (const action of this.postBuildActions) {
+	addPostBuildPrerequisite = (func: AsyncVoidFunction) => {
+		this.postBuildPrerequisites.push(func);
+		return this;
+	};
+
+	/**
+	 * Live post-build: Mongo primary, then the boot index burst, then registered
+	 * prerequisites, then the actions. Tests call this to cover the live order.
+	 */
+	async runPostBuildActions() {
+		await ModuleBE_Firebase.awaitMongoReady();
+		await settleBackground();
+		for (const prerequisite of this.postBuildPrerequisites)
+			await prerequisite();
+
+		for (const action of this.postBuildActions)
 			await action();
-		}
 	}
 }

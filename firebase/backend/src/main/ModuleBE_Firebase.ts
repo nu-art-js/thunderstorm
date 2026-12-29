@@ -98,6 +98,11 @@ export class ModuleBE_Firebase_Class
 		await Promise.all(getApps().map(app => deleteApp(app)));
 	}
 
+	/** Wait until the admin session Mongo client has a primary and a ping succeeds. */
+	public async awaitMongoReady() {
+		return this.createAdminSession().awaitMongoReady();
+	}
+
 	public createAdminSession(authKey: string = FIREBASE_DEFAULT_PROJECT_ID) {
 		const session = this.adminSessions[authKey];
 		if (session)
