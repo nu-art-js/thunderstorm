@@ -1,11 +1,14 @@
 import {expect} from 'chai';
-import {GroupId_ReadBucket} from '@nu-art/permissions-shared';
+import {AccessKey_ReadBucket, AccessScope_Self, attachReadBucket, GroupId_ReadBucket} from '@nu-art/permissions-shared';
 import {stringToUniqueId} from '@nu-art/db-api-shared';
 import {MemStorage} from '@nu-art/ts-common/mem-storage/MemStorage';
+import {MemKey_SessionData} from '@nu-art/user-account-backend';
 import {projectSetupReaches as graphReaches, setProjectSetupRoots} from '@nu-art/action-processor-backend';
 import {ModuleBE_AccessGroupDB} from '../main/_entity/access-group/ModuleBE_AccessGroupDB.js';
 import {ModuleBE_PermissionScopeDB} from '../main/_entity/permission-scope/ModuleBE_PermissionScopeDB.js';
 import {ModuleBE_UserPermissionsDB} from '../main/_entity/user-permissions/ModuleBE_UserPermissionsDB.js';
+import {ModuleBE_PermissionsAssert} from '../main/modules/ModuleBE_PermissionsAssert.js';
+import {MemKey_UserAccessIds} from '../main/consts.js';
 import {GroupId_AppDefault, GroupId_BootstrapServiceAccount, GroupId_PermissionsAdmin, ModuleBE_Permissions, DispatchKey_PermissionsGroups, DispatchKey_PermissionsReadBucket, ServiceAccountId_Bootstrap} from '../main/index.js';
 
 type Resolver = (item: { _id: string }) => { __access: Record<string, string[]> };
@@ -91,7 +94,7 @@ describe('Read bucket', () => {
 	};
 
 	/** Stubs the SA context and the group DB for one test, restoring them after. */
-	const withStubs = async (test: (harness: Harness) => Promise<void>, failReadBucket = false) => {
+	const withStubs = async (test: (harness: Harness) => Promise<void>, opts: {missingReadBucket?: boolean} = {}) => {
 		const mod = ModuleBE_Permissions as any;
 		const groups = ModuleBE_AccessGroupDB as any;
 		const scopes = ModuleBE_PermissionScopeDB as any;
@@ -114,11 +117,8 @@ describe('Read bucket', () => {
 			groups: new Map(),
 		};
 		const lookup = async (id: string) => {
-			if (id === GroupId_ReadBucket) {
-				if (failReadBucket)
-					throw new Error('db down');
-				return harness.group;
-			}
+			if (id === GroupId_ReadBucket)
+				return opts.missingReadBucket ? undefined : harness.group;
 			if (id === GroupId_AppDefault)
 				return harness.defaultGroup;
 			return harness.groups.get(id);
@@ -177,7 +177,7 @@ describe('Read bucket', () => {
 		}
 	});
 
-	it('registration does not join Default or the read bucket, even when the roots reach it', () => withStubs(async harness => {
+	it('registration creates an empty read bucket and does not join Default', () => withStubs(async harness => {
 		setProjectSetupRoots(DispatchKey_PermissionsReadBucket);
 		await ModuleBE_Permissions.__onNewUserRegistered({_id: 'account-1', type: 'user'} as never);
 		await ModuleBE_Permissions.__onNewUserRegistered({_id: 'account-1', type: 'user'} as never);
@@ -189,17 +189,41 @@ describe('Read bucket', () => {
 		expect(harness.groups.has(GroupId_PermissionsAdmin)).to.equal(true);
 	}));
 
-	it('registration still does not touch Default or the read bucket when the roots do not reach the read bucket', () => withStubs(async harness => {
+	it('registration still leaves the read bucket empty when the roots do not reach it', () => withStubs(async harness => {
 		setProjectSetupRoots(DispatchKey_PermissionsGroups);
 		await ModuleBE_Permissions.__onNewUserRegistered({_id: 'account-1', type: 'user'} as never);
 		expect(harness.defaultGroup.members).to.deep.equal([]);
 		expect(harness.group.members).to.deep.equal([]);
 	}));
 
-	it('a missing read bucket cannot fail registration because registration does not write it', () => withStubs(async harness => {
-		setProjectSetupRoots(DispatchKey_PermissionsReadBucket);
+	it('the first admin creates a missing read bucket with no members', () => withStubs(async harness => {
 		await ModuleBE_Permissions.__onNewUserRegistered({_id: 'account-1', type: 'user'} as never);
+		const created = harness.groups.get(GroupId_ReadBucket);
+		expect(created, 'the read bucket is created').to.exist;
+		expect(created?.members).to.deep.equal([]);
 		expect(harness.defaultGroup.members).to.deep.equal([]);
-		expect(harness.group.members).to.deep.equal([]);
-	}, true));
+	}, {missingReadBucket: true}));
+
+	it('attachReadBucket puts the group on the caller without duplicating it', () => {
+		const once = attachReadBucket({[AccessScope_Self]: ['me']});
+		expect(once[AccessKey_ReadBucket]).to.deep.equal([GroupId_ReadBucket]);
+		expect(attachReadBucket(once)).to.equal(once);
+	});
+
+	it('LoadPermissionsMiddleware puts the read bucket on the request', async () => {
+		const perms = ModuleBE_UserPermissionsDB as any;
+		const original = perms.query;
+		perms.query = {
+			uniqueUnmanipulated: async () => ({accessIds: {[AccessScope_Self]: [stringToUniqueId('account-1')]}}),
+		};
+		try {
+			await new MemStorage().init(async () => {
+				MemKey_SessionData.set({account: {_id: 'account-1'}});
+				await ModuleBE_PermissionsAssert.LoadPermissionsMiddleware();
+				expect(Object.values(MemKey_UserAccessIds.get()).flat()).to.include(GroupId_ReadBucket);
+			});
+		} finally {
+			perms.query = original;
+		}
+	});
 });

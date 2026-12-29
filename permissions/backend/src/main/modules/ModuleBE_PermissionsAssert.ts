@@ -23,7 +23,7 @@ import {stringToUniqueId} from '@nu-art/db-api-shared';
 import type {ServerApi_Middleware} from '@nu-art/http-server';
 import {CollectSessionData, SessionKey_Account_BE} from '@nu-art/user-account-backend';
 import type {DatabaseDef_AccessGroup} from '@nu-art/permissions-shared';
-import {AccessScope_Self, DatabaseDef_UserPermissions, SessionData_StrictMode} from '@nu-art/permissions-shared';
+import {AccessScope_Self, attachReadBucket, DatabaseDef_UserPermissions, SessionData_StrictMode} from '@nu-art/permissions-shared';
 import {MemKey_UserAccessChangedAt, MemKey_UserAccessIds, MemKey_UserEntityContexts, MemKey_UserScopePermissions} from '../consts.js';
 import type {PermissionScope} from '@nu-art/permissions-shared';
 import {PermissionScope_Collection, PermissionScope_ServiceAccount} from '@nu-art/permissions-shared';
@@ -51,7 +51,7 @@ export class ModuleBE_PermissionsAssert_Class
 		MemKey_UserAccessChangedAt.set({all: entity?.accessChangedAt, collections: entity?.collectionAccessChangedAt});
 
 		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id);
-		MemKey_UserAccessIds.set(entity?.accessIds ?? {[AccessScope_Self]: [personalGroupId]});
+		MemKey_UserAccessIds.set(attachReadBucket(entity?.accessIds ?? {[AccessScope_Self]: [personalGroupId]}));
 	};
 
 	async __collectSessionData(): Promise<SessionData_StrictMode> {

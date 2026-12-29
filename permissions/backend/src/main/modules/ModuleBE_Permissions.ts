@@ -25,6 +25,7 @@ import {
 	AccessGroup_DbKey,
 	AccessScope_Self,
 	AllDocumentAccessKeys,
+	attachReadBucket,
 	getAllRegisteredScopes,
 	getPermissionScopeValues,
 	getRegisteredGroupDefinitions,
@@ -468,14 +469,17 @@ class ModuleBE_Permissions_Class
 	 * The only request-path ensure: enough groups for a session that can execute setup.
 	 * Personal group, Bootstrap Admin (SA), Permissions Admin with developer:run-actions
 	 * (and that scope row), first human joins that group (or a later human when
-	 * `/state/ModuleBE_Permissions/promote-admin` is true), rematerialize this account.
-	 * Default, the read bucket, and the rest of the admin catalog are project setup.
+	 * `/state/ModuleBE_Permissions/promote-admin` is true), the read bucket if this
+	 * human is a Permissions Admin (empty members), rematerialize this account.
+	 * Default and the rest of the admin catalog are project setup. Callers receive the
+	 * read bucket on the request, not as members.
 	 */
 	private async ensureSetupEnablerIdentity(account: DB_Account): Promise<void> {
 		await this.ensurePersonalAccessGroup(account);
 		await this.ensureBootstrapSAAccessGroupExists();
 		await this.ensurePermissionsAdminSetupEnabler();
 		await this.promoteIfNoAdmin(account);
+		await this.ensureReadBucketOnAdmin(account);
 	}
 
 	async ensureAccountPermissionIdentity(account: DB_Account): Promise<void> {
@@ -600,6 +604,32 @@ class ModuleBE_Permissions_Class
 			viaFlag: promoteFlag,
 		}));
 		this.logDebug(`[FIRST_USER] promoteIfNoAdmin: promoted ${personalGroupId} to admin`);
+	}
+
+	private async ensureReadBucketOnAdmin(account: DB_Account) {
+		if (account.type === AccountType_Service)
+			return;
+
+		const adminGroup = await ModuleBE_AccessGroupDB.query.unique(GroupId_PermissionsAdmin);
+		if (!adminGroup)
+			return;
+
+		const personalGroupId = stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id);
+		if (!adminGroup.members.includes(personalGroupId))
+			return;
+
+		const existing = await ModuleBE_AccessGroupDB.query.uniqueUnmanipulated(GroupId_ReadBucket);
+		if (existing)
+			return;
+
+		await ModuleBE_AccessGroupDB.create.item({
+			_id: GroupId_ReadBucket,
+			type: 'entity',
+			key: 'read-bucket',
+			label: 'Read bucket',
+			members: [],
+		});
+		this.logInfoBold('Read bucket created');
 	}
 
 	private async resolveAdditionalGroupMemberships(account: DB_Account, context: 'register' | 'login') {
@@ -980,7 +1010,7 @@ class ModuleBE_Permissions_Class
 			if (kept.length)
 				accessIds[key] = kept;
 		}
-		MemKey_UserAccessIds.set(accessIds);
+		MemKey_UserAccessIds.set(attachReadBucket(accessIds));
 		MemKey_UserScopePermissions.set(this.capScopeEntries(MemKey_UserScopePermissions.get([]), bounding?.scopeEntries ?? []));
 	}
 
@@ -1024,7 +1054,7 @@ class ModuleBE_Permissions_Class
 			await this.mergeExpandedGroupAccess(accessIds, extraSelfAccessIds);
 			MemKey_ServiceAccountId.set(ServiceAccountId_Bootstrap);
 			MemKey_UserScopePermissions.set(this.resolveBootstrapScopes());
-			MemKey_UserAccessIds.set(accessIds);
+			MemKey_UserAccessIds.set(attachReadBucket(accessIds));
 			return action();
 		});
 	}
@@ -1066,7 +1096,7 @@ class ModuleBE_Permissions_Class
 
 			MemKey_ServiceAccountId.set(saId);
 			MemKey_UserScopePermissions.set(scopes);
-			MemKey_UserAccessIds.set(accessIds);
+			MemKey_UserAccessIds.set(attachReadBucket(accessIds));
 			return action();
 		});
 	}
@@ -1499,7 +1529,7 @@ class ModuleBE_Permissions_Class
 		await this.ensureDefinedGroups();
 	}
 
-	/** Setup action: the read bucket, with every existing account as a member (union, never removes). */
+	/** Setup action: the read bucket exists and has no members. Callers receive it on the request. */
 	@OnDispatch(graph_ProjectSetup, {key: DispatchKey_PermissionsReadBucket, runAfter: [DispatchKey_PermissionsGroups]})
 	async setupReadBucket(): Promise<void> {
 		await this.runAsServiceAccount(ServiceAccountId_Bootstrap, () => this.ensureReadBucketGroup());
@@ -1508,20 +1538,17 @@ class ModuleBE_Permissions_Class
 	private async ensureReadBucketGroup() {
 		await this.stampUnstampedAccessGroup(GroupId_ReadBucket);
 		const existing = await ModuleBE_AccessGroupDB.query.unique(GroupId_ReadBucket);
-		const accounts = await ModuleBE_AccountDB.query.where({});
-		const members = filterDuplicates([
-			...(existing?.members ?? []),
-			...accounts.map(account => stringToUniqueId<DatabaseDef_AccessGroup['dbKey']>(account._id)),
-		]);
+		if (existing && (existing.members ?? []).length === 0)
+			return;
 
 		await ModuleBE_AccessGroupDB.set.item({
 			_id: GroupId_ReadBucket,
 			type: 'entity' as const,
 			key: 'read-bucket',
-			label: 'Read bucket',
-			members,
+			label: existing?.label ?? 'Read bucket',
+			members: [],
 		});
-		this.logInfoBold(`Read bucket ensured with ${members.length} members`);
+		this.logInfoBold('Read bucket ensured with no members');
 	}
 
 	private async syncPersonalGroupsForExistingAccounts() {

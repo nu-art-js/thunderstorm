@@ -113,8 +113,10 @@ describe('Setup-enabler identity on register and login', () => {
 			expect(userPermissions?.scopeEntries, 'the session holds run-actions').to.include(RunActions);
 			expect(userPermissions?.scopeEntries, 'the session does not hold collection:upgrade').to.not.include(CollectionUpgrade);
 			expect(Object.values(userPermissions?.accessIds ?? {}).flat(), 'the session reaches Permissions Admin').to.include(GroupId_PermissionsAdmin);
+			expect(Object.values(userPermissions?.accessIds ?? {}).flat(), 'the stored row does not hold the read bucket').to.not.include(GroupId_ReadBucket);
 			expect(defaultGroup, 'Default is not created on register').to.not.exist;
-			expect(readBucket, 'the read bucket is not created on register').to.not.exist;
+			expect(readBucket, 'the first admin creates the read bucket').to.exist;
+			expect(readBucket?.members ?? [], 'nobody is a read-bucket member').to.deep.equal([]);
 		});
 	});
 
@@ -129,10 +131,13 @@ describe('Setup-enabler identity on register and login', () => {
 			await ModuleBE_Permissions.__onUserLogin(second);
 
 			const admin = await readGroup(GroupId_PermissionsAdmin);
+			const readBucket = await readGroup(GroupId_ReadBucket);
 			const secondPermissions = await readUserPermissions(second._id);
 			expect(admin?.members, 'the first human stays the only non-bootstrap admin').to.include(personalId(first._id));
 			expect(admin?.members, 'the second human is not promoted').to.not.include(personalId(second._id));
 			expect(secondPermissions?.scopeEntries ?? [], 'the second session does not hold run-actions').to.not.include(RunActions);
+			expect(readBucket, 'the read bucket from the first admin stays').to.exist;
+			expect(readBucket?.members ?? [], 'nobody is a read-bucket member').to.deep.equal([]);
 		});
 	});
 
@@ -154,12 +159,14 @@ describe('Setup-enabler identity on register and login', () => {
 			await ModuleBE_Permissions.__onUserLogin(third);
 
 			const admin = await readGroup(GroupId_PermissionsAdmin);
+			const readBucket = await readGroup(GroupId_ReadBucket);
 			const secondPermissions = await readUserPermissions(second._id);
 			const thirdPermissions = await readUserPermissions(third._id);
 			expect(admin?.members, 'the recovery login joins Permissions Admin').to.include(personalId(second._id));
 			expect(secondPermissions?.scopeEntries, 'the recovery session holds run-actions').to.include(RunActions);
 			expect(admin?.members, 'a later login after the flag is consumed is not promoted').to.not.include(personalId(third._id));
 			expect(thirdPermissions?.scopeEntries ?? [], 'the later session does not hold run-actions').to.not.include(RunActions);
+			expect(readBucket?.members ?? [], 'nobody is a read-bucket member').to.deep.equal([]);
 		});
 	});
 

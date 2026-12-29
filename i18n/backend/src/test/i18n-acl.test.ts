@@ -150,7 +150,7 @@ describe('i18n ACL - access through membership', () => {
 		expect(canCreateInLocale(anna, 'de_DE')).to.equal(false);
 	});
 
-	it('every account reads every locale through read bucket, and writes none', () => {
+	it('every request reads every locale through read bucket, and writes none', () => {
 		const user = ['user-bob', GroupId_ReadBucket];
 		for (const doc of [nlDoc, deDoc]) {
 			expect(allowed(doc, user, 'readers')).to.equal(true);

@@ -52,7 +52,7 @@ export const i18nLocaleGroupKey = (code: string, key: I18nLocaleAccessKey) => `i
 
 /**
  * __access for a locale document (by code) or an overlay (by the locale document id).
- * Public read: every account reads through GroupId_ReadBucket; the locale readers group serves the role chain.
+ * Public read: every request holds GroupId_ReadBucket; the locale readers group serves the role chain.
  */
 export const i18nEntityAccess = (entityId: string): DocumentAccessFields => {
 	const writers = [entityGroupId(entityId, 'writers')];
