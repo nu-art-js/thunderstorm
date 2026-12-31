@@ -9,7 +9,7 @@ import {LL_V_L} from '../layouts/v1/Layouts.js';
 import {ComponentSync} from '../_core/ComponentSync.js';
 import {_className} from '@nu-art/thunder-core';
 import {InferState} from '../_core/component-types.js';
-import {stopPropagation} from '@nu-art/thunder-core';
+import {keepInsideDialog} from './keep-inside-dialog.js';
 
 /**
  * ###DialogButton
@@ -212,8 +212,8 @@ export abstract class TS_Dialog<P extends {} = {}, S extends {} = {}>
 		return <TS_ErrorBoundary error={this.state.error} onClick={() => this.closeDialog(true)}>
 			<LL_V_L className={_className('ts-dialog', this.props.className)} id={this.props.dialogId} tabIndex={-1}
 							onKeyDown={this.dialogKeyEventHandler}
-							onClick={stopPropagation}
-							onContextMenu={stopPropagation}>
+							onClick={keepInsideDialog}
+							onContextMenu={keepInsideDialog}>
 				{this.dialogHeader(headerContent)}
 				{this.dialogBody(mainContent)}
 				{this.dialogButtons(buttons)}
