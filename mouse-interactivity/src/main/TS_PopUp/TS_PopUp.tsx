@@ -68,7 +68,18 @@ export class TS_PopUp
 					this.setState({open: false});
 				ModuleFE_MouseInteractivity.hide(mouseInteractivity_PopUp);
 			}}>
-			<div className="ts-popup__content" id={model.id} ref={this.ref} tabIndex={-1} onClick={stopPropagation} onContextMenu={stopPropagation}>
+			<div
+				className={_className('ts-popup__content', model.contentClass)}
+				id={model.id}
+				ref={this.ref}
+				tabIndex={-1}
+				role={model.role}
+				aria-label={model.ariaLabel}
+				data-testid={model['data-testid']}
+				// Not the shared stopPropagation. That one cancels the click too, and a link or a checkbox in here would do nothing.
+				onClick={e => e.stopPropagation()}
+				onContextMenu={stopPropagation}
+			>
 				{resolveContent(model.content, () => this.forceUpdate())}
 			</div>
 		</TS_Overlay>;

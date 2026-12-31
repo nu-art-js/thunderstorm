@@ -27,6 +27,21 @@ test.describe('PopUp', () => {
 		await expect(page.getByText('First item')).toHaveCount(0);
 	});
 
+	test('a link in it works, and the click leaves the pop-up open', async ({page}) => {
+		await page.getByRole('button', {name: 'Open', exact: true}).click();
+		await page.getByRole('link', {name: 'A link'}).click();
+		await expect(page).toHaveURL(/#visited$/);
+		await expect(page.getByText('First item')).toBeVisible();
+	});
+
+	test('the element with the content takes a role, a name, a test id and a class', async ({page}) => {
+		await page.getByRole('button', {name: 'Open and focus'}).click();
+		const dialog = page.getByRole('dialog', {name: 'Items'});
+		await expect(dialog).toBeFocused();
+		await expect(dialog).toHaveClass('ts-popup__content own-class');
+		await expect(page.getByTestId('items')).toHaveCount(1);
+	});
+
 	test('focusContent moves the focus in, and back when it closes', async ({page}) => {
 		await page.getByRole('button', {name: 'Open and focus'}).click();
 		await page.keyboard.press('Tab');

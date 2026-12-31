@@ -76,6 +76,8 @@ export type Props_TS_InputV2 = BaseAppLevelProps_TS_InputV2 & TypeProps_TS_Input
 	onAccept?: (value: string, event: KeyboardEvent<HTMLInputElement>) => Promise<any> | any;
 	onBlur?: (value: string, event: React.FocusEvent<HTMLInputElement>) => void;
 	allowAccept?: boolean;
+	/** Enter leaves the keyboard focus in the field. */
+	keepFocusOnAccept?: boolean;
 };
 export type NativeProps_TS_InputV2 = Props_TS_InputV2;
 
@@ -134,8 +136,9 @@ export class TS_InputV2
 				ev.persist();
 				if (this.props.trim)
 					value = value.trim();
-				//@ts-ignore - despite what typescript says, ev.target does have a blur function.
-				ev.target.blur();
+				if (!this.props.keepFocusOnAccept)
+					//@ts-ignore - despite what typescript says, ev.target does have a blur function.
+					ev.target.blur();
 				if (this.props.onAccept) {
 					if (value !== this.props.value || this.props.allowAccept) {
 						await this.props.onAccept(value, ev);
@@ -173,7 +176,7 @@ export class TS_InputV2
 	}
 
 	render() {
-		const {onAccept, allowAccept, showErrorTooltip, error, trim, forceAcceptKeys, focus, saveEvent, disabled, onKeyDown, leading, trailing, className, passwordManager, formType, ...props} = this.props;
+		const {onAccept, onCancel, allowAccept, keepFocusOnAccept, showErrorTooltip, error, trim, forceAcceptKeys, focus, saveEvent, disabled, onKeyDown, leading, trailing, className, passwordManager, formType, ...props} = this.props;
 		const adorned = !!(leading || trailing);
 		const input = <input {...props} {...resolveCopyFriendlyDisabledAttrs(disabled)} {...convertToHTMLDataAttributes(this.props.error, 'error')} {...getErrorTooltip(this.props.error, this.props.showErrorTooltip)}
 									autoFocus={focus} ref={this.inputRef} onBlur={(event) => {

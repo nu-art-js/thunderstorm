@@ -5,7 +5,7 @@ import {_className} from '@nu-art/thunder-core';
 import {LL_H_C} from '../../layouts/v1/Layouts.js';
 
 type ButtonVariant = 'primary' | 'secondary' | 'tertiary' | 'text' | 'dangerous' | (string & {});
-type ButtonProps = Omit<React.HTMLProps<HTMLButtonElement>, 'type' | 'ref'>;
+type ButtonProps = Omit<React.HTMLProps<HTMLButtonElement>, 'type' | 'ref' | 'size'>;
 type Props = ButtonProps & {
 	loader?: ResolvableContent<React.ReactNode>;
 	variant?: ButtonVariant;

@@ -38,6 +38,8 @@ type ButtonGroup_Props_NonControlled<ButtonKey extends string> = {
 export type ButtonGroup_Props<ButtonKey extends string> = {
 	direction: 'horizontal' | 'vertical';
 	//optionals
+	/** DOM id of the group. Each button gets `<id>-<key>`. Without it a button gets `button-<key>`, which repeats when two groups share keys. */
+	id?: string;
 	className?: string;
 	/** Accessible name of the group. */
 	ariaLabel?: string;

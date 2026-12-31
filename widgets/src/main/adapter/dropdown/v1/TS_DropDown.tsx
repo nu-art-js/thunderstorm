@@ -21,7 +21,7 @@
 
 import * as React from 'react';
 import {CSSProperties} from 'react';
-import {BadImplementationException, clamp, debounce, Filter, ResolvableContent, resolveContent, voidFunction} from '@nu-art/ts-common';
+import {BadImplementationException, clamp, Filter, ResolvableContent, resolveContent, voidFunction} from '@nu-art/ts-common';
 import {_className} from '@nu-art/thunder-core';
 import {stopPropagation} from '@nu-art/thunder-core';
 import {Adapter} from '../../Adapter.js';
@@ -93,6 +93,8 @@ type Dropdown_Props<ItemType> = Partial<StaticProps> & ComponentProps_Error & {
 	limitItems?: number;
 	unselectLabel?: string,
 	hidePlaceholderOnOpen?: boolean;
+	/** The list opens at the selected item, and the arrows move on from there. */
+	focusSelectedOnOpen?: boolean;
 	onContextMenu?: (e: React.MouseEvent<HTMLInputElement, MouseEvent>) => void;
 }
 
@@ -178,7 +180,7 @@ export class TS_DropDown<ItemType>
 		nextState.dropDownRef = nextProps.innerRef ?? this.state?.dropDownRef ?? React.createRef<HTMLDivElement>();
 		nextState.treeContainerRef = state?.treeContainerRef ?? React.createRef();
 		nextState.className = nextProps.className;
-		nextState.treeResizeObserver ??= new ResizeObserver(() => debounce(() => this.onTreeResize(), 5));
+		nextState.treeResizeObserver ??= new ResizeObserver(() => this.onTreeResize());
 		nextState.hidePlaceholderOnOpen = nextProps.hidePlaceholderOnOpen;
 
 		if (!nextState.adapter || (nextAdapter.data !== prevAdapter.data) || (state?.filterText !== nextState.filterText) || nextProps.queryFilter) {
@@ -259,13 +261,34 @@ export class TS_DropDown<ItemType>
 		if (e)
 			stopPropagation(e);
 
+		// The search input goes away with the list, and must not take the keyboard focus along.
+		const root = this.state.dropDownRef.current;
+		const hasFocus = document.activeElement === document.body || !!root?.contains(document.activeElement);
 		this.setState({
 			open: false,
 			filterText: undefined,
+			adapter: this.state.filterText ? this.unfilteredAdapter() : this.state.adapter,
 			focusedItem: undefined,
 			selected: selectedItem === null ? undefined : selectedItem || this.state.selected
-		}, action);
+		}, () => {
+			if (hasFocus && this.props.tabIndex !== undefined)
+				root?.focus({preventScroll: true});
+			return action?.();
+		});
 	};
+
+	private openList = () => {
+		const {selected, adapter} = this.state;
+		const startAt = this.props.focusSelectedOnOpen && selected !== undefined && adapter.data.includes(selected) ? selected : undefined;
+		this.setState({open: true, focusedItem: startAt});
+	};
+
+	private unfilteredAdapter() {
+		const {adapter, limitItems, queryFilter} = this.props;
+		return this.createAdapter(typeof adapter === 'function' ? adapter() : adapter, limitItems, undefined, queryFilter);
+	}
+
+	private hasSearch = () => !!this.props.filter || typeof this.props.adapter === 'function';
 
 	onSelected = (item?: ItemType, e?: InputEvent) => {
 		this.closeList(e, item,
@@ -273,35 +296,46 @@ export class TS_DropDown<ItemType>
 	};
 
 	private inputKeyEventHandler = (e: React.KeyboardEvent, disableIfOpen: boolean = false) => {
-		if (disableIfOpen) return;
+		if (disableIfOpen || this.state.disabled) return;
 
 		if (this.props.inputEventHandler)
 			return this.setState(() => {
 				return this.props.inputEventHandler ? this.props.inputEventHandler(this.state, e) : this.state;
 			});
 
+		const isSpace = e.key === ' ' && e.target === this.state.dropDownRef.current;
 		if (!this.state.open) {
-			if (e.key === 'Enter' || e.key === 'ArrowDown') this.setState({open: true});
+			if (e.key === 'ArrowDown' || isSpace)
+				e.preventDefault();
+			if (e.key === 'Enter' || e.key === 'ArrowDown' || isSpace)
+				this.openList();
 			return;
 		}
 
-		if (e.key === 'Enter') {
-			e.persist();
-			if (this.state.focusedItem) {
-				return this.onSelected(this.state.focusedItem);
-			}
-			const filterText = this.state.filterText;
-			if (filterText) {
-				this.closeList(e, null, () => this.props.onNoMatchingSelectionForString?.(filterText, this.state.adapter.data, e));
-			} else
-				this.onSelected(this.state.adapter.data[0], e);
+		if (e.key === 'Tab')
+			return this.closeList();
 
+		if (e.key === 'Enter' || isSpace) {
+			// The key also comes from a native listener, and that event has no persist.
+			e.persist?.();
+			if (this.state.focusedItem)
+				return this.onSelected(this.state.focusedItem, e);
+
+			if (!this.hasSearch())
+				return this.closeList(e);
+
+			const {filterText, adapter: {data}} = this.state;
+			if (filterText && this.props.onNoMatchingSelectionForString)
+				return this.closeList(e, null, () => this.props.onNoMatchingSelectionForString?.(filterText, data, e));
+
+			return data.length ? this.onSelected(data[0], e) : this.closeList(e);
 		}
 
 		if (e.key === 'Escape')
 			return this.closeList(e);
 
 		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			e.preventDefault();
 			let index = this.state.focusedItem ? this.state.adapter.data.indexOf(this.state.focusedItem) + (e.key === 'ArrowDown' ? 1 : -1) : 0;
 			index = clamp(0, index, this.state.adapter.data.length - 1);
 			this.setState({focusedItem: this.state.adapter.data[index]});
@@ -379,7 +413,7 @@ export class TS_DropDown<ItemType>
 			<div className={className}
 					 id={this.props.id}
 					 ref={this.state.dropDownRef}
-					 tabIndex={this.props.tabIndex}
+					 tabIndex={this.state.disabled ? undefined : this.props.tabIndex}
 					 role={'combobox'}
 					 aria-label={this.props.ariaLabel}
 					 aria-haspopup={'tree'}
@@ -412,7 +446,7 @@ export class TS_DropDown<ItemType>
 					if (this.state.disabled) {
 						return;
 					}
-					this.state.open ? this.closeList(e) : this.setState({open: true});
+					this.state.open ? this.closeList(e) : this.openList();
 				}}>
 
 				{this.renderSelectedOrFilterInput()}
@@ -478,6 +512,8 @@ export class TS_DropDown<ItemType>
 			{this.props.canUnselect && <div className={'ts-dropdown__unselect-item'}
 																			onClick={(e) => this.onSelected(undefined, e)}>{this.props.unselectLabel ? this.props.unselectLabel : 'Unselect'}</div>}
 			<TS_Tree
+				// The tree keeps an element per row. Another filter text gives other rows.
+				key={this.state.filterText ?? ''}
 				adapter={this.state.adapter}
 				selectedItem={this.state.focusedItem}
 				onNodeClicked={(path: string, item: ItemType) => this.onSelected(item)}
@@ -519,7 +555,7 @@ export class TS_DropDown<ItemType>
 	};
 
 	private renderSelectedOrFilterInput = (): React.ReactNode => {
-		if (!this.state.open || (!this.props.filter && typeof this.props.adapter !== 'function')) {
+		if (!this.state.open || !this.hasSearch()) {
 			return this.renderSelectedItem(this.state.selected);
 		}
 
@@ -545,5 +581,5 @@ export class TS_DropDown<ItemType>
 		this.state.dropDownRef.current?.removeEventListener('keydown', this.keyboardEventHandler);
 	};
 
-	keyboardEventHandler = (e: KeyboardEvent) => this.state.dropDownRef.current && this.inputKeyEventHandler(e as unknown as React.KeyboardEvent, this.state.open);
+	keyboardEventHandler = (e: KeyboardEvent) => this.state.dropDownRef.current && this.inputKeyEventHandler(e as unknown as React.KeyboardEvent, this.state.open && this.hasSearch());
 }

@@ -21,8 +21,15 @@ const open = (focusContent: boolean) => ModuleFE_MouseInteractivity.showContent(
 	id: 'menu',
 	originPos: {x: 200, y: 200},
 	modalPos: {x: 1, y: 1},
-	content: <button type={'button'}>First item</button>,
+	content: <>
+		<button type={'button'}>First item</button>
+		<a href={'#visited'}>A link</a>
+	</>,
 	focusContent,
+	role: 'dialog',
+	ariaLabel: 'Items',
+	'data-testid': 'items',
+	contentClass: 'own-class',
 });
 
 createRoot(document.getElementById('test-root')!).render(<>
