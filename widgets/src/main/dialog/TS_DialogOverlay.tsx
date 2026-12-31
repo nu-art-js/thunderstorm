@@ -23,6 +23,7 @@ import * as React from 'react';
 import {ComponentSync} from '../_core/ComponentSync.js';
 import {TS_Overlay} from '../components/TS_Overlay/TS_Overlay.js';
 import {stopPropagation} from '@nu-art/thunder-core';
+import {keepInsideDialog} from './keep-inside-dialog.js';
 import {Dialog_Model, DialogKey, DialogListener, ModuleFE_Dialog} from './ModuleFE_Dialog.js';
 import './TS_DialogOverlay.scss';
 import {removeFromArray, resolveContent} from '@nu-art/ts-common';
@@ -67,7 +68,7 @@ export class TS_DialogOverlay
 						const content = resolveContent(model.content, () => this.forceUpdate());
 						if (i === this.state.models.length - 1)
 							//This model content is wrapped in a div to keep the React hierarchy. if you remove it, the model stack won't work.
-							return <div key={i} onClick={stopPropagation} onContextMenu={stopPropagation}>{content}</div>;
+							return <div key={i} onClick={keepInsideDialog} onContextMenu={keepInsideDialog}>{content}</div>;
 
 						return <div key={i} style={{display: 'none', height: 0}}>{content}</div>;
 					})}
