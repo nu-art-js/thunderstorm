@@ -76,6 +76,9 @@ type Dropdown_Props<ItemType> = Partial<StaticProps> & ComponentProps_Error & {
 	filter?: Filter<ItemType>
 	queryFilter?: (item: ItemType) => boolean
 	tabIndex?: number;
+	/** Accessible name of the drop down. */
+	ariaLabel?: string;
+	'data-testid'?: string;
 	innerRef?: React.RefObject<any>;
 	id?: string
 
@@ -377,6 +380,12 @@ export class TS_DropDown<ItemType>
 					 id={this.props.id}
 					 ref={this.state.dropDownRef}
 					 tabIndex={this.props.tabIndex}
+					 role={'combobox'}
+					 aria-label={this.props.ariaLabel}
+					 aria-haspopup={'tree'}
+					 aria-expanded={!!this.state.open}
+					 aria-disabled={this.state.disabled}
+					 data-testid={this.props['data-testid']}
 					 onFocus={this.addKeyboardListener}
 					 onBlur={this.removeKeyboardListener}
 					 {...getErrorTooltip(this.props.error, this.props.showErrorTooltip)}

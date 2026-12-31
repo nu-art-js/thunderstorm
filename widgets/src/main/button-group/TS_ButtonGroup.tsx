@@ -89,7 +89,7 @@ export class TS_ButtonGroup<ButtonKey extends string = string>
 		return <React.Fragment key={button.key}>
 			{(index !== 0) && <div className={separatorClassName}/>}
 			<Button variant={'button-group-button'} className={buttonClassName} id={`button-${button.key}`} onClick={e => this.handleClick(e, button.key)}
-							disabled={disableButtons}>
+							disabled={disableButtons} aria-pressed={selectedButton} data-testid={button['data-testid']}>
 				{button.label}
 			</Button>
 		</React.Fragment>;
@@ -97,7 +97,7 @@ export class TS_ButtonGroup<ButtonKey extends string = string>
 
 	render() {
 		const className = _className('ts-button-group', this.props.direction, this.state.className);
-		return <div className={className}>
+		return <div className={className} role={'group'} aria-label={this.props.ariaLabel} data-testid={this.props['data-testid']}>
 			{this.props.buttons.map((button, index) => this.renderButton(button, index))}
 		</div>;
 	}

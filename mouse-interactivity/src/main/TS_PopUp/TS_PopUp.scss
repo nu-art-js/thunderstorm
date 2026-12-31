@@ -21,7 +21,7 @@
 
 .ts-popup.ts-overlay {
   z-index: 300;
-  background: #00000020;
+  background: var(--ts-popup--overlay-bg, #00000020);
 
   .ts-overlay__child {
     position: absolute;
@@ -30,6 +30,7 @@
   .ts-popup__content {
     z-index: 301;
     cursor: default;
+    outline: none;
     position: fixed;
     overflow-x: hidden;
     overflow-y: auto;

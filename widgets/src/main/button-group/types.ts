@@ -6,6 +6,7 @@ export type ButtonGroupItem_Controlled<K extends string> = {
 	label: string;
 	disabled?: boolean;
 	className?: string;
+	'data-testid'?: string;
 };
 
 export type ButtonGroupItem_NonControlled<K extends string> = ButtonGroupItem_Controlled<K> & {
@@ -38,6 +39,9 @@ export type ButtonGroup_Props<ButtonKey extends string> = {
 	direction: 'horizontal' | 'vertical';
 	//optionals
 	className?: string;
+	/** Accessible name of the group. */
+	ariaLabel?: string;
+	'data-testid'?: string;
 	loaderRenderer?: ResolvableContent<React.ReactNode>
 } & (ButtonGroup_Props_NonControlled<ButtonKey> | ButtonGroup_Props_Controlled<ButtonKey>);
 
