@@ -6,6 +6,7 @@ export type ButtonGroupItem_Controlled<K extends string> = {
 	label: string;
 	disabled?: boolean;
 	className?: string;
+	'data-testid'?: string;
 };
 
 export type ButtonGroupItem_NonControlled<K extends string> = ButtonGroupItem_Controlled<K> & {
@@ -37,7 +38,12 @@ type ButtonGroup_Props_NonControlled<ButtonKey extends string> = {
 export type ButtonGroup_Props<ButtonKey extends string> = {
 	direction: 'horizontal' | 'vertical';
 	//optionals
+	/** DOM id of the group. Each button gets `<id>-<key>`. Without it a button gets `button-<key>`, which repeats when two groups share keys. */
+	id?: string;
 	className?: string;
+	/** Accessible name of the group. */
+	ariaLabel?: string;
+	'data-testid'?: string;
 	loaderRenderer?: ResolvableContent<React.ReactNode>
 } & (ButtonGroup_Props_NonControlled<ButtonKey> | ButtonGroup_Props_Controlled<ButtonKey>);
 

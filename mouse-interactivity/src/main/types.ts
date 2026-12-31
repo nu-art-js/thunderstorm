@@ -28,6 +28,15 @@ export type Model_Menu = Omit<MouseInteractivity_Model, 'content'> & {
 
 export type Model_PopUp = MouseInteractivity_Model & {
 	ignoreOverlayClick?: ResolvableContent<boolean>;
+	/** Moves the keyboard focus into the pop-up when it opens, and back to where it was when it closes. */
+	focusContent?: boolean;
+	/** Added to the element that holds the content. */
+	contentClass?: string;
+	/** Role of the element that holds the content. Example: `dialog`. */
+	role?: React.AriaRole;
+	/** Accessible name of the pop-up. */
+	ariaLabel?: string;
+	'data-testid'?: string;
 };
 
 export type Model_ToolTip = MouseInteractivity_Model & {

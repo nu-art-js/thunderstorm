@@ -10,6 +10,8 @@ export class TS_PopUp
 	extends TS_MouseInteractivity<Model_PopUp>
 	implements PopUpListener, OnWindowResized {
 
+	private focusedBefore?: HTMLElement;
+
 	__onWindowResized(): void {
 		if (this.state.model)
 			ModuleFE_MouseInteractivity.hide(mouseInteractivity_PopUp);
@@ -17,14 +19,38 @@ export class TS_PopUp
 
 	componentDidMount() {
 		addWindowResizeListener(this);
+		window.addEventListener('keydown', this.closeOnEscape, true);
 	}
 
 	componentWillUnmount() {
 		removeWindowResizeListener(this);
+		window.removeEventListener('keydown', this.closeOnEscape, true);
 	}
 
 	__onPopUpDisplay = (model?: Model_PopUp) => {
-		this.setState({model, open: !!model});
+		const wasOpen = this.state.open;
+		if (model?.focusContent && !wasOpen)
+			this.focusedBefore = document.activeElement as HTMLElement;
+
+		this.setState({model, open: !!model}, () => {
+			if (model?.focusContent && !wasOpen)
+				return this.ref.current?.focus({preventScroll: true});
+
+			if (!model) {
+				this.focusedBefore?.focus({preventScroll: true});
+				this.focusedBefore = undefined;
+			}
+		});
+	};
+
+	/** Capture, so a dialog or a panel under the pop-up does not close with it. */
+	private closeOnEscape = (e: KeyboardEvent) => {
+		if (!this.state.open || e.key !== 'Escape')
+			return;
+
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		ModuleFE_MouseInteractivity.hide(mouseInteractivity_PopUp);
 	};
 
 	render() {
@@ -42,7 +68,18 @@ export class TS_PopUp
 					this.setState({open: false});
 				ModuleFE_MouseInteractivity.hide(mouseInteractivity_PopUp);
 			}}>
-			<div className="ts-popup__content" id={model.id} ref={this.ref} onClick={stopPropagation} onContextMenu={stopPropagation}>
+			<div
+				className={_className('ts-popup__content', model.contentClass)}
+				id={model.id}
+				ref={this.ref}
+				tabIndex={-1}
+				role={model.role}
+				aria-label={model.ariaLabel}
+				data-testid={model['data-testid']}
+				// Not the shared stopPropagation. That one cancels the click too, and a link or a checkbox in here would do nothing.
+				onClick={e => e.stopPropagation()}
+				onContextMenu={stopPropagation}
+			>
 				{resolveContent(model.content, () => this.forceUpdate())}
 			</div>
 		</TS_Overlay>;

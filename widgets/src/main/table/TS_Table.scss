@@ -24,28 +24,28 @@
   width: 100%;
 
   //Border
-  border: 3px solid black;
+  border: var(--ts-table--border, 3px solid black);
   border-spacing: 0;
   //Children
   .ts-table__head {
-    background: #ccc;
+    background: var(--ts-table--head-bg, #ccc);
 
     .ts-table__tr {
-      border-bottom: 3px solid black;
+      border-bottom: var(--ts-table--border, 3px solid black);
 
       .ts-table__th {
-        border: 2px solid black;
+        border: var(--ts-table--cell-border, 2px solid black);
 
       }
     }
   }
 
   .ts-table__body {
-    background: #ddd;
+    background: var(--ts-table--body-bg, #ddd);
 
     .ts-table__tr {
       .ts-table__td {
-        border: 2px solid black;
+        border: var(--ts-table--cell-border, 2px solid black);
       }
     }
   }

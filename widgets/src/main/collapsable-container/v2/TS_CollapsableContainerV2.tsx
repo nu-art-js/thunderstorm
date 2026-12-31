@@ -10,7 +10,7 @@ export type Props_TS_CollapsableContainerV2 = {
 	headerRenderer: ResolvableContent<React.ReactNode>;
 	containerRenderer: ResolvableContent<React.ReactNode>;
 	customCaret?: ResolvableContent<React.ReactNode>;
-	onCollapseToggle?: (collapseState: boolean, e: React.MouseEvent) => void;
+	onCollapseToggle?: (collapseState: boolean, e: React.MouseEvent | React.KeyboardEvent) => void;
 	collapsed?: boolean;
 	initialCollapsed?: boolean;
 	className?: string;
@@ -46,11 +46,19 @@ export class TS_CollapsableContainerV2
 		return super.shouldComponentUpdate(nextProps, nextState, nextContext);
 	}
 
-	private toggleCollapse = (e: React.MouseEvent) => {
+	private toggleCollapse = (e: React.MouseEvent | React.KeyboardEvent) => {
 		const currentCollapsed = this.state.collapsed;
 		if (exists(this.props.onCollapseToggle))
 			return this.props.onCollapseToggle(currentCollapsed, e);
 		this.setState({collapsed: !currentCollapsed});
+	};
+
+	private toggleOnKey = (e: React.KeyboardEvent) => {
+		if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' '))
+			return;
+
+		e.preventDefault();
+		this.toggleCollapse(e);
 	};
 
 	render() {
@@ -62,7 +70,15 @@ export class TS_CollapsableContainerV2
 	}
 
 	private render_Header() {
-		return <LL_H_C className={'ts-collapsable-container-v2__header'} onClick={this.toggleCollapse} onContextMenu={this.props.onHeaderRightClick}>
+		return <LL_H_C
+			className={'ts-collapsable-container-v2__header'}
+			role={'button'}
+			tabIndex={0}
+			aria-expanded={!this.state.collapsed}
+			onClick={this.toggleCollapse}
+			onKeyDown={this.toggleOnKey}
+			onContextMenu={this.props.onHeaderRightClick}
+		>
 			{this.render_Header_Caret()}
 			<div className={'ts-collapsable-container-v2__header-content'}>{resolveContent(this.props.headerRenderer)}</div>
 		</LL_H_C>;

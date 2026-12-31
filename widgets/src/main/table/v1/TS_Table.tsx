@@ -50,7 +50,8 @@ export type Props_Table<R extends TS_Object, A extends string = never, P extends
 	head?: HTMLProps<HTMLTableSectionElement> | (() => HTMLProps<HTMLTableSectionElement>);
 	body?: HTMLProps<HTMLTableSectionElement> | (() => HTMLProps<HTMLTableSectionElement>);
 	tr?: HTMLProps<HTMLTableRowElement> | ((row: R | undefined, rowIndex: number) => HTMLProps<HTMLTableRowElement>);
-	td?: HTMLProps<HTMLTableDataCellElement> | ((row: R, rowIndex: number, columnKey: P) => HTMLProps<HTMLTableDataCellElement>);
+	/** Return `null` to leave the cell out, for example behind a cell with a `colSpan`. */
+	td?: HTMLProps<HTMLTableDataCellElement> | ((row: R, rowIndex: number, columnKey: P) => HTMLProps<HTMLTableDataCellElement> | null);
 	th?: HTMLProps<HTMLTableHeaderCellElement> | ((columnKey: P) => HTMLProps<HTMLTableHeaderCellElement>);
 };
 
@@ -133,6 +134,9 @@ export class TS_Table<R extends TS_Object, A extends string = never>
 				{this.props.header.map((header, columnIndex) => {
 					const prop = typeof header === 'object' ? header.header : header;
 					const tablePropsTD = typeof this.props.td === 'function' ? this.props.td(row, rowIndex, prop) : this.props.td;
+					if (tablePropsTD === null)
+						return null;
+
 					let classNameTD = _className('ts-table__td', tablePropsTD?.className, typeof header === 'object' && header.className);
 					const style: {
 						width?: string;

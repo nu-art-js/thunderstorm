@@ -4,7 +4,7 @@
   .ts-button {
     --ts-button--content-color: var(--ts-button-group--btn-text);
     background: transparent;
-    border-radius: 0;
+    border-radius: var(--ts-button-group--btn-radius, 0);
     height: 100%;
     min-height: unset;
 

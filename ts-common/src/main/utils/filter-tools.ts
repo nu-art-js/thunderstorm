@@ -20,7 +20,7 @@ import {filterInstances, sortArray} from './array-tools.js';
 
 
 /** Special regex characters that need escaping */
-const specialChars = ['(', ')', '?', '[', ']', '*', '\\', '/'];
+const specialChars = ['(', ')', '?', '[', ']', '*', '+', '\\', '/'];
 
 /**
  * Filter utility for filtering collections by string matching.

@@ -37,8 +37,10 @@
     "react-dom": "?"
   },
   "devDependencies": {
+    "@playwright/test": "?",
     "@types/react": "?",
-    "@types/react-dom": "?"
+    "@types/react-dom": "?",
+    "vite-plugin-svgr": "?"
   },
   "publishConfig": {"directory": "dist", "linkDirectory": true},
   "unitConfig": {

@@ -30,6 +30,8 @@ export type Tab = {
 	content: React.ReactNode | (() => React.ReactNode);
 	uid: string;
 	disabled?: boolean
+	className?: string;
+	'data-testid'?: string;
 };
 
 export type Props_Tabs = {
@@ -40,6 +42,8 @@ export type Props_Tabs = {
 	className?: string;
 	tabsHeaderClass?: string;
 	tabsContentClass?: string;
+	/** Accessible name of the row of tabs. */
+	ariaLabel?: string;
 	/**
 	 * Called only after clicking on a tab. Not called when a default first tab is selected during render.
 	 * @param selected id of the selected tab.
@@ -77,6 +81,8 @@ export class TS_Tabs
 		super(p);
 	}
 
+	private readonly tabRefs: {[uid: string]: HTMLDivElement | null} = {};
+
 	//######################### Life Cycle #########################
 
 	protected deriveStateFromProps(nextProps: Props_Tabs, state: State) {
@@ -93,8 +99,13 @@ export class TS_Tabs
 		return state;
 	}
 
+	componentDidMount() {
+		if (this.props.scrollToSelected)
+			this.scrollToSelectedTab();
+	}
+
 	componentDidUpdate(prevProps: Readonly<Props_Tabs>, prevState: Readonly<State>, snapshot?: any) {
-		if (prevProps.scrollToSelected)
+		if (this.props.scrollToSelected && prevState.selectedTabId !== this.state.selectedTabId)
 			this.scrollToSelectedTab();
 	}
 
@@ -107,7 +118,7 @@ export class TS_Tabs
 		return new StorageKey<string>(`ts-tabs__${this.props.id}`, this.props.persistSelection);
 	}
 
-	selectOnClick = (e: React.MouseEvent<HTMLDivElement, MouseEvent>, tab: Tab) => {
+	selectOnClick = (e: React.MouseEvent<HTMLDivElement, MouseEvent> | React.KeyboardEvent<HTMLDivElement>, tab: Tab) => {
 		stopPropagation(e);
 		if (tab.disabled)
 			return;
@@ -125,21 +136,35 @@ export class TS_Tabs
 	};
 
 	private scrollToSelectedTab = () => {
-		if (!this.props.selectedTabId)
+		if (this.state.selectedTabId)
+			this.tabRefs[this.state.selectedTabId]?.scrollIntoView({inline: 'center', block: 'nearest'});
+	};
+
+	/** Arrows, Home and End move the focus. Enter and Space choose the tab, so moving never changes the content by itself. */
+	private onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, tab: Tab) => {
+		if (e.target !== e.currentTarget)
 			return;
 
-		const selectedTab = document.getElementById(this.props.selectedTabId);
-		if (!selectedTab)
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			return this.selectOnClick(e, tab);
+		}
+
+		const tabs = this.state.tabs.filter(({disabled}) => !disabled);
+		const index = tabs.findIndex(({uid}) => uid === tab.uid);
+		const next = {
+			ArrowRight: tabs[(index + 1) % tabs.length],
+			ArrowDown: tabs[(index + 1) % tabs.length],
+			ArrowLeft: tabs[(index - 1 + tabs.length) % tabs.length],
+			ArrowUp: tabs[(index - 1 + tabs.length) % tabs.length],
+			Home: tabs[0],
+			End: tabs[tabs.length - 1],
+		}[e.key];
+		if (!next)
 			return;
 
-		const deltaRight = selectedTab.getBoundingClientRect().right - window.innerWidth;
-		if (deltaRight <= 1)
-			return;
-
-		selectedTab.parentElement?.scroll({
-			left: deltaRight,
-			behavior: 'smooth',
-		});
+		e.preventDefault();
+		this.tabRefs[next.uid]?.focus();
 	};
 
 	//######################### Render #########################
@@ -172,16 +197,29 @@ export class TS_Tabs
 
 		return (
 			<div id={this.props.id} className={wrapperClass}>
-				<div className={headerClass}>
+				<div className={headerClass} role={'tablist'} aria-label={this.props.ariaLabel}>
 					{tabs.map(tab => {
-						const tabClasses = _className('ts-tabs__tab', 'unselectable', this.state.selectedTabId === tab.uid ? 'ts-tabs__focused' : undefined, tab.disabled
-							? 'disabled'
-							: undefined);
-						return <div key={tab.uid} id={tab.uid} className={tabClasses} onClick={(e) => this.selectOnClick(e, tab)}>{getTitle(tab)}</div>;
+						const selected = this.state.selectedTabId === tab.uid;
+						const tabClasses = _className('ts-tabs__tab', 'unselectable', selected && 'ts-tabs__focused', tab.disabled && 'disabled', tab.className);
+						return <div
+							key={tab.uid}
+							id={tab.uid}
+							ref={element => {
+								this.tabRefs[tab.uid] = element;
+							}}
+							className={tabClasses}
+							role={'tab'}
+							tabIndex={selected ? 0 : -1}
+							aria-selected={selected}
+							aria-disabled={tab.disabled}
+							data-testid={tab['data-testid']}
+							onClick={(e) => this.selectOnClick(e, tab)}
+							onKeyDown={(e) => this.onKeyDown(e, tab)}
+						>{getTitle(tab)}</div>;
 					})}
 					<span className={'ts-tabs__empty-tab'}/>
 				</div>
-				<div className={contentClass}>
+				<div className={contentClass} role={'tabpanel'} aria-labelledby={this.state.selectedTabId}>
 					{getContent(tabs.find(tab => tab.uid === this.state.selectedTabId))}
 				</div>
 			</div>
