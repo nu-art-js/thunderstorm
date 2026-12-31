@@ -138,6 +138,10 @@ class ModuleFE_Session_Class
 		}
 
 		this.isSessionValid().then((sessionValid) => {
+			// A new session can be stored during the check. Example: the page opens with the token of a fresh sign-in.
+			if (this.StorageKey_SessionId.get() !== prevSessionId)
+				return;
+
 			if (!sessionValid)
 				return this.StorageKey_SessionId.delete();
 
