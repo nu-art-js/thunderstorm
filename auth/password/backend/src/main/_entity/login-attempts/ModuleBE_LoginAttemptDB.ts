@@ -11,13 +11,22 @@ import {
 	LoginStatus_Failed,
 	LoginStatus_Success,
 } from '@nu-art/password-auth-shared';
-import {filterKeys, OnDispatch} from '@nu-art/ts-common';
+import {currentTimeMillis, Day, filterKeys, OnDispatch} from '@nu-art/ts-common';
+import {asSystem} from '@nu-art/document-access-backend';
+import {ModuleBE_Scheduler} from '@nu-art/firebase-backend';
 import {OnLoginFailed} from './dispatchers.js';
 import {MemKey_HttpRequest} from '@nu-art/http-server';
 import {DispatchKey_AccountLoginAttempts, graph_OnAccountDeleted, OnUserLogin, type OnAccountDeleted} from '@nu-art/user-account-backend';
 
+type Config = {
+	/** How often old sign-ins are looked for. */
+	scheduleInterval: number;
+	/** A sign-in holds an IP address and a device, so it is deleted after this time. */
+	keepFor: number;
+}
+
 export class ModuleBE_LoginAttemptDB_Class
-	extends ModuleBE_BaseDB<DatabaseDef_LoginAttempt>
+	extends ModuleBE_BaseDB<DatabaseDef_LoginAttempt, Config>
 	implements OnLoginFailed, OnUserLogin, OnAccountDeleted {
 
 	__onLoginFailed(accountId: DatabaseDef_Account['id']) {
@@ -38,6 +47,20 @@ export class ModuleBE_LoginAttemptDB_Class
 
 	constructor() {
 		super(DBDef_LoginAttempt);
+		this.setDefaultConfig({scheduleInterval: Day, keepFor: 365 * Day});
+	}
+
+	init() {
+		super.init();
+		ModuleBE_Scheduler.subscribe(this, this.deleteOld);
+	}
+
+	scheduleIntervalMs() {
+		return this.config.scheduleInterval;
+	}
+
+	async deleteOld(): Promise<void> {
+		await asSystem(() => this.delete.query({where: {__created: {$lt: currentTimeMillis() - this.config.keepFor}}}));
 	}
 
 	private createLoginAttempt = async (accountId: DatabaseDef_Account['id'], status: LoginStatus) => {
