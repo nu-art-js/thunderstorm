@@ -196,7 +196,7 @@ class ClockedSecretManager
 	extends GatedSecretManager {
 
 	async addSecretVersion(request: {parent: string; payload: {data: Buffer}}) {
-		const stored = (this as unknown as {secrets: Map<string, {versions: {payload: string; createdAtMs: number}[]>}>).secrets.get(request.parent);
+		const stored = (this as unknown as {secrets: Map<string, {versions: {payload: string; createdAtMs: number}[]}>}).secrets.get(request.parent);
 		if (!stored)
 			throw Object.assign(new Error(`Secret not found: ${request.parent}`), {code: 5});
 
