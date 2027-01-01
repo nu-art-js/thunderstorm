@@ -91,10 +91,13 @@ export class ModuleBE_SessionDB_Class
 
 	init() {
 		super.init();
+		// An assistant refresh token is valid 30 days and still has to verify an expired session JWT.
+		// Weekly rotation keeping 8 secrets: a key verifies for at least 49 days after it is replaced.
 		this.jwtHandler = ModuleBE_JWT.jwtHandler<BaseSessionClaims>({
 			label: 'Session-JWT',
 			ttlInMs: Day,
-			rotationIntervalInMs: 2 * Day,
+			rotationIntervalInMs: 7 * Day,
+			maxSecrets: 8,
 			...this.config.jwtSigner
 		});
 	}
