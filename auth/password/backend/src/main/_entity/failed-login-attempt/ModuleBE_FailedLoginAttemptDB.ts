@@ -10,7 +10,9 @@ import {
 	DefaultMaxLoginAttempts,
 	ErrorType_LoginBlocked,
 } from '@nu-art/password-auth-shared';
-import {ApiException, currentTimeMillis, exists, Format_HHmmss_DDMMYYYY, formatTimestamp, Minute, OnDispatch} from '@nu-art/ts-common';
+import {ApiException, currentTimeMillis, Day, exists, Format_HHmmss_DDMMYYYY, formatTimestamp, Minute, OnDispatch} from '@nu-art/ts-common';
+import {asSystem} from '@nu-art/document-access-backend';
+import {ModuleBE_Scheduler} from '@nu-art/firebase-backend';
 import {HttpCodes} from '@nu-art/api-types';
 import {ResponseError} from '@nu-art/ts-common/core/exceptions/types';
 import {dispatch_OnLoginFailed} from '../login-attempts/dispatchers.js';
@@ -21,6 +23,10 @@ type Config = {
 	loginBlockedTTL: number;
 	maxLoginAttempts: number;
 	documentTTL: number;
+	/** How often old rows are looked for. */
+	scheduleInterval: number;
+	/** A row is deleted after this time. It must be longer than `documentTTL` and `loginBlockedTTL`. */
+	keepFor: number;
 }
 
 type LoginBlockedErrorBody = ResponseError<typeof ErrorType_LoginBlocked, {
@@ -36,8 +42,23 @@ export class ModuleBE_FailedLoginAttemptDB_Class
 		this.setDefaultConfig({
 			loginBlockedTTL: 5 * Minute,
 			maxLoginAttempts: DefaultMaxLoginAttempts,
-			documentTTL: 3 * Minute
+			documentTTL: 3 * Minute,
+			scheduleInterval: Day,
+			keepFor: 365 * Day,
 		});
+	}
+
+	init() {
+		super.init();
+		ModuleBE_Scheduler.subscribe(this, this.deleteOld);
+	}
+
+	scheduleIntervalMs() {
+		return this.config.scheduleInterval;
+	}
+
+	async deleteOld(): Promise<void> {
+		await asSystem(() => this.delete.query({where: {__created: {$lt: currentTimeMillis() - this.config.keepFor}}}));
 	}
 
 	__onUserLogin(account: DB_Account) {
