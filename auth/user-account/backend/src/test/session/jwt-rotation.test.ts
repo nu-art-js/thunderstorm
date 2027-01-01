@@ -6,6 +6,7 @@
 
 import {expect} from 'chai';
 import {Day, Hour, JwtTools} from '@nu-art/ts-common';
+import {TimeProxy} from '@nu-art/ts-common/utils/time-proxy';
 import {ModuleBE_SecretManager} from '@nu-art/google-services-backend/modules/ModuleBE_SecretManager';
 import {MemorySecretManager} from '@nu-art/google-services-backend/modules/MemorySecretManager';
 import {JWT_Handler, ModuleBE_JWT_Class} from '../../main/_entity/session/ModuleBE_JWT.js';
@@ -162,7 +163,50 @@ describe('JWT secret rotation', () => {
 		expect((await handler.verifySignature(second)).validated).to.equal(true);
 		expect((await handler.verifySignature(third)).validated).to.equal(true);
 	});
+
+	it('a session signature still verifies after 30 daily ticks with weekly rotation and 8 secrets', async () => {
+		const manager = new ClockedSecretManager();
+		ModuleBE_SecretManager.useClient(manager);
+		const handler = new JWT_Handler<{accountId: string}>({
+			label: 'jwt-rotation-test',
+			secretKey: `jwt-rotation-${++key}`,
+			projectId,
+			ttlInMs: Day,
+			rotationIntervalInMs: 7 * Day,
+			maxSecrets: 8,
+		});
+		const start = TimeProxy.currentTimeMillis();
+		try {
+			const jwt = await handler.create({accountId: 'alice'});
+
+			for (let day = 1; day <= 30; day++) {
+				TimeProxy.setVirtualTime(start + day * Day);
+				await handler.rotateSecret();
+			}
+
+			expect((await handler.verifySignatureAllowExpired(jwt)).validated).to.equal(true);
+		} finally {
+			TimeProxy.reset();
+		}
+	});
 });
+
+/** Versions stamped with virtual time, so a daily tick can age the signer. */
+class ClockedSecretManager
+	extends GatedSecretManager {
+
+	async addSecretVersion(request: {parent: string; payload: {data: Buffer}}) {
+		const stored = (this as unknown as {secrets: Map<string, {versions: {payload: string; createdAtMs: number}[]}>}).secrets.get(request.parent);
+		if (!stored)
+			throw Object.assign(new Error(`Secret not found: ${request.parent}`), {code: 5});
+
+		stored.versions.push({
+			payload: request.payload.data.toString('utf8'),
+			createdAtMs: TimeProxy.currentTimeMillis(),
+		});
+		return [];
+	}
+}
 
 async function signedBy(jwt: string, secret: string) {
 	try {
